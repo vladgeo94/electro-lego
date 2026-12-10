@@ -2,6 +2,7 @@ node_modules
 dist
 test-results
 *.log
+*.zip
 
 # --- Visual Studio (din șablonul GitHub) ---
 ## Ignore Visual Studio temporary files, build results, and
