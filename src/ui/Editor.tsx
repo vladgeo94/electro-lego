@@ -2,11 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { FamilyId } from '../data/library';
 import { APP_NAME, DISCLAIMER } from '../brand';
 import { exportProjectJson } from '../download';
-import { type Device, type Project, canPlace, designations, findDevice, firstFreeSlot, nearestFreeSlot, newDevice, uid } from '../model/project';
+import {
+  type Device,
+  type Project,
+  type TerminalRef,
+  canPlace,
+  designations,
+  findDevice,
+  firstFreeSlot,
+  nearestFreeSlot,
+  newDevice,
+  sameTerminal,
+  terminalConductor,
+  uid,
+} from '../model/project';
+import type { Pt } from '../model/wiring';
 import { saveProject } from '../storage';
 import { useProjectHistory } from '../useHistory';
 import { BomView } from './BomView';
-import { Board, type Preview } from './Board';
+import { Board, type Preview, type Tool } from './Board';
 import { BODY_H, DeviceSvg, M } from './DeviceSvg';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
@@ -25,7 +39,21 @@ const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT
 
 export function Editor({ initial, onClose }: { initial: Project; onClose(): void }) {
   const { project, update, undo, redo, canUndo, canRedo } = useProjectHistory(initial);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedIdRaw] = useState<string | null>(null);
+  const [selectedWireId, setSelectedWireIdRaw] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>('move');
+  const [wireStart, setWireStart] = useState<TerminalRef | null>(null);
+  const [cursor, setCursor] = useState<Pt | null>(null);
+  const [section, setSection] = useState('2.5');
+  // Se selectează fie un aparat, fie un fir
+  const setSelectedId = useCallback((id: string | null) => {
+    setSelectedIdRaw(id);
+    if (id) setSelectedWireIdRaw(null);
+  }, []);
+  const setSelectedWireId = useCallback((id: string | null) => {
+    setSelectedWireIdRaw(id);
+    if (id) setSelectedIdRaw(null);
+  }, []);
   const [tab, setTab] = useState<'board' | 'bom'>('board');
   const [zoom, setZoom] = useState(1);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -38,6 +66,10 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   projectRef.current = project;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+  const wireSelRef = useRef(selectedWireId);
+  wireSelRef.current = selectedWireId;
+  const wireStartRef = useRef(wireStart);
+  wireStartRef.current = wireStart;
   const dragRef = useRef<Drag | null>(null);
   const previewRef = useRef<Preview | null>(null);
 
@@ -91,11 +123,12 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
 
   const computePreview = (cx: number, cy: number, drag: Drag): Preview | null => {
     const el = document.elementFromPoint(cx, cy);
-    const svg = el?.closest('svg[data-rail-id]') as SVGSVGElement | null;
-    if (!svg) return null;
-    const rail = projectRef.current.rails.find((r) => r.id === svg.dataset.railId);
+    const g = el?.closest('[data-rail-id]') as SVGGElement | null;
+    const area = g?.querySelector('.rail-area');
+    if (!g || !area) return null;
+    const rail = projectRef.current.rails.find((r) => r.id === g.dataset.railId);
     if (!rail) return null;
-    const rect = svg.getBoundingClientRect();
+    const rect = area.getBoundingClientRect();
     const modPx = rect.width / rail.modules;
     const w = drag.device.width;
     const want = Math.round((cx - rect.left) / modPx - drag.grab);
@@ -167,20 +200,71 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   const onDeviceDown = (e: PointerEvent, d: Device) => {
     e.stopPropagation();
     setSelectedId(d.id);
-    const svg = (e.currentTarget as Element).closest('svg') as SVGSVGElement;
-    const rail = project.rails.find((r) => r.id === svg.dataset.railId)!;
-    const modPx = svg.getBoundingClientRect().width / rail.modules;
-    const grab = (e.clientX - svg.getBoundingClientRect().left) / modPx - d.x;
+    if (tool === 'wire') return;
+    const g = (e.currentTarget as Element).closest('[data-rail-id]') as SVGGElement;
+    const rail = project.rails.find((r) => r.id === g.dataset.railId)!;
+    const rect = g.querySelector('.rail-area')!.getBoundingClientRect();
+    const modPx = rect.width / rail.modules;
+    const grab = (e.clientX - rect.left) / modPx - d.x;
     startDrag(e, { kind: 'move', device: structuredClone(d), grab, sx: e.clientX, sy: e.clientY, active: false });
   };
 
   // ---------- Acțiuni pe aparatul selectat ----------
   const deleteSelected = useCallback(() => {
+    const wid = wireSelRef.current;
+    if (wid) {
+      update((p) => (p.wires = p.wires.filter((w) => w.id !== wid)));
+      setSelectedWireId(null);
+      return;
+    }
     const id = selectedRef.current;
     if (!id) return;
     update((p) => p.rails.forEach((r) => (r.devices = r.devices.filter((d) => d.id !== id))));
     setSelectedId(null);
-  }, [update]);
+  }, [update, setSelectedWireId]);
+
+  // ---------- Fire ----------
+  const cancelWire = useCallback(() => {
+    setWireStart(null);
+    setCursor(null);
+  }, []);
+
+  const onTerminalClick = useCallback(
+    (t: TerminalRef) => {
+      const start = wireStartRef.current;
+      if (!start) {
+        setWireStart(t);
+        return;
+      }
+      cancelWire();
+      if (sameTerminal(start, t)) return;
+      const p = projectRef.current;
+      if (p.wires.some((w) => (sameTerminal(w.a, start) && sameTerminal(w.b, t)) || (sameTerminal(w.a, t) && sameTerminal(w.b, start))))
+        return notify('Aceste borne sunt deja legate.');
+      const conductor = terminalConductor(p, start) ?? 'L1';
+      const id = uid();
+      update((draft) => draft.wires.push({ id, a: start, b: t, conductor, section }));
+      setSelectedWireId(id);
+      const other = terminalConductor(p, t);
+      if (other && other !== conductor) notify(`Atenție: legi ${conductor} cu ${other}.`);
+    },
+    [update, notify, section, cancelWire, setSelectedWireId],
+  );
+
+  const onBoardPointerMove = (e: PointerEvent) => {
+    if (!wireStartRef.current) return;
+    const svg = document.querySelector('svg[data-board]') as SVGSVGElement | null;
+    if (!svg) return;
+    const r = svg.getBoundingClientRect();
+    const k = svg.viewBox.baseVal.width / r.width;
+    setCursor({ x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k });
+  };
+
+  const onBackgroundClick = useCallback(() => {
+    setSelectedId(null);
+    setSelectedWireId(null);
+    cancelWire();
+  }, [setSelectedId, setSelectedWireId, cancelWire]);
 
   const duplicateSelected = useCallback(() => {
     const p = projectRef.current;
@@ -217,7 +301,8 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           endDrag();
-        } else setSelectedId(null);
+        } else if (wireStartRef.current) cancelWire();
+        else onBackgroundClick();
         return;
       }
       if (isTyping(e.target)) return;
@@ -226,6 +311,8 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
       if (mod && k === 'z' && !e.shiftKey) (e.preventDefault(), undo());
       else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) (e.preventDefault(), redo());
       else if (mod && k === 'd') (e.preventDefault(), duplicateSelected());
+      else if (!mod && k === 'f') setTool((t) => (t === 'wire' ? 'move' : 'wire'));
+      else if (!mod && k === 'm') setTool('move');
       else if (e.key === 'Delete' || e.key === 'Backspace') (e.preventDefault(), deleteSelected());
       else if (e.key === 'ArrowLeft') (e.preventDefault(), nudge(-1));
       else if (e.key === 'ArrowRight') (e.preventDefault(), nudge(1));
@@ -234,7 +321,11 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, duplicateSelected, deleteSelected, nudge, onMove, onUp, endDrag]);
+  }, [undo, redo, duplicateSelected, deleteSelected, nudge, onMove, onUp, endDrag, cancelWire, onBackgroundClick]);
+
+  useEffect(() => {
+    if (tool === 'move') cancelWire();
+  }, [tool, cancelWire]);
 
   const onWheel = (e: WheelEvent) => {
     if (!e.ctrlKey) return;
@@ -266,6 +357,16 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
             Listă de materiale
           </button>
         </nav>
+        {tab === 'board' && (
+          <div class="toolswitch" role="group" aria-label="Unealtă">
+            <button class={tool === 'move' ? 'on' : ''} onClick={() => setTool('move')} title="Mută piese (M)">
+              ✥ Mută piese
+            </button>
+            <button class={tool === 'wire' ? 'on' : ''} onClick={() => setTool('wire')} title="Leagă fire (F)">
+              〰 Leagă fire
+            </button>
+          </div>
+        )}
         <div class="spacer" />
         <button class="icon" onClick={undo} disabled={!canUndo} title="Anulează (Ctrl+Z)">
           ↶
@@ -295,21 +396,37 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
       {tab === 'board' ? (
         <main class="workspace">
           <Library onPointerDown={onLibraryDown} />
-          <section class="canvas" onWheel={onWheel as never}>
+          <section class="canvas" onWheel={onWheel as never} onPointerMove={onBoardPointerMove as never}>
+            {tool === 'wire' && (
+              <div class="hint">
+                {wireStart
+                  ? 'Acum dă clic pe a doua bornă. Esc anulează.'
+                  : 'Dă clic pe o bornă (punctele colorate de sus sau de jos), apoi pe a doua. Firul ia culoarea primei borne.'}
+              </div>
+            )}
             <Board
               project={project}
               zoom={zoom}
+              tool={tool}
               selectedId={selectedId}
+              selectedWireId={selectedWireId}
               movingId={movingId}
               preview={preview}
               names={names}
-              onSelect={setSelectedId}
+              wireStart={wireStart}
+              cursor={cursor}
+              onSelectWire={setSelectedWireId}
               onDevicePointerDown={onDeviceDown}
+              onTerminalClick={onTerminalClick}
+              onBackgroundClick={onBackgroundClick}
             />
           </section>
           <Inspector
             project={project}
             selectedId={selectedId}
+            selectedWireId={selectedWireId}
+            section={section}
+            onSectionChange={setSection}
             names={names}
             update={update}
             onDuplicate={duplicateSelected}

@@ -60,7 +60,7 @@ export function BomView({ project }: { project: Project }) {
                 <td>{l.description}</td>
                 <td>{l.code || <span class="muted">—</span>}</td>
                 <td>{l.manufacturer || <span class="muted">—</span>}</td>
-                <td class="num">{l.qty}</td>
+                <td class="num">{l.qty.toLocaleString('ro-RO')}</td>
                 <td>{l.unit}</td>
               </tr>,
             );
@@ -68,7 +68,7 @@ export function BomView({ project }: { project: Project }) {
           })}
         </tbody>
       </table>
-      <p class="muted small">Conductoarele și accesoriile de montaj (presetupe, cleme, etichete) nu sunt incluse.</p>
+      <p class="muted small">Lungimea conductoarelor e estimată din traseul desenat, plus 20 cm de fir pentru capete. Accesoriile de montaj (papuci, cleme, etichete, canal de cablu) nu sunt incluse.</p>
     </div>
   );
 }

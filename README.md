@@ -10,8 +10,9 @@
 - **Șină DIN:** tragi piesele cu mouse-ul, ele se lipesc pe module și nu se suprapun. Zoom (Ctrl + rotiță), mai multe rânduri, bară pieptene.
 - **Culori conductoare:** L1 maro, L2 negru, L3 gri, N albastru, PE verde-galben.
 - **Listă de materiale automată**, cu export CSV pentru Excel și tipărire.
+- **Fire între borne** (unealta „Leagă fire”, tasta F): clic pe o bornă, apoi pe a doua. Firul trece în unghi drept prin canalele de cablu, ia culoarea bornei și are secțiune aleasă de tine. Legăturile greșite (ex. fază cu nul) apar cu linie roșie punctată. Lungimea estimată intră în lista de materiale.
 - **Salvare automată** în browser (IndexedDB), plus export și import JSON.
-- **Scurtături:** Delete, Ctrl+Z / Ctrl+Y, Ctrl+D (duplicare), ← → (mutare), Esc.
+- **Scurtături:** F (fire) / M (mută), Delete, Ctrl+Z / Ctrl+Y, Ctrl+D (duplicare), ← → (mutare), Esc.
 
 ## Rulare
 
@@ -32,7 +33,9 @@ Numele aplicației stă în `src/brand.ts`.
 | `src/data/library.ts` | Cutia cu piese: familii, parametri, lățimi, descrieri |
 | `src/model/project.ts` | Proiect → rânduri de șină → aparate; locuri libere, coliziuni |
 | `src/model/bom.ts` | Lista de materiale + CSV |
-| `src/model/conductors.ts` | Culori conductoare, poli |
+| `src/model/conductors.ts` | Culori conductoare, poli, secțiuni |
+| `src/model/layout.ts` | Geometria tabloului (module, canale de cablu) |
+| `src/model/wiring.ts` | Traseele firelor și lungimile lor |
 | `src/storage.ts` | Salvare locală |
 | `src/ui/*` | Interfața (bibliotecă, șină, editor, listă, proiecte) |
 

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'preact/hooks';
-import type { Project } from './model/project';
+import { type Project, pruneWires } from './model/project';
 
 interface H {
   past: Project[];
@@ -21,6 +21,7 @@ export function useProjectHistory(initial: Project) {
     setH((cur) => {
       const draft = structuredClone(cur.present);
       fn(draft);
+      pruneWires(draft);
       draft.updatedAt = Date.now();
       const now = Date.now();
       const merge = mergeKey && last.current.key === mergeKey && now - last.current.t < 1500;

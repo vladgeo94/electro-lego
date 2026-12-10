@@ -3,6 +3,8 @@ export type Conductor = 'L1' | 'L2' | 'L3' | 'N' | 'PE';
 export interface ConductorInfo {
   id: Conductor;
   name: string;
+  /** Culoarea izolației, în cuvinte (pentru lista de materiale). */
+  colorName: string;
   /** Culoarea principală a izolației. */
   color: string;
   /** A doua culoare (dungă), doar pentru PE. */
@@ -10,11 +12,11 @@ export interface ConductorInfo {
 }
 
 export const CONDUCTORS: Record<Conductor, ConductorInfo> = {
-  L1: { id: 'L1', name: 'Fază L1', color: '#7a4a24' }, // maro
-  L2: { id: 'L2', name: 'Fază L2', color: '#1d1d1d' }, // negru
-  L3: { id: 'L3', name: 'Fază L3', color: '#8c8c8c' }, // gri
-  N: { id: 'N', name: 'Neutru', color: '#2f6fd6' }, // albastru
-  PE: { id: 'PE', name: 'Protecție', color: '#2e9e3f', stripe: '#f2d21b' }, // verde-galben
+  L1: { id: 'L1', colorName: 'maro', name: 'Fază L1', color: '#7a4a24' }, // maro
+  L2: { id: 'L2', colorName: 'negru', name: 'Fază L2', color: '#1d1d1d' }, // negru
+  L3: { id: 'L3', colorName: 'gri', name: 'Fază L3', color: '#8c8c8c' }, // gri
+  N: { id: 'N', colorName: 'albastru', name: 'Neutru', color: '#2f6fd6' }, // albastru
+  PE: { id: 'PE', colorName: 'verde-galben', name: 'Protecție', color: '#2e9e3f', stripe: '#f2d21b' }, // verde-galben
 };
 
 export const PHASES: Conductor[] = ['L1', 'L2', 'L3'];
@@ -49,3 +51,9 @@ export function conductorsFor(poles: Poles, phase: Conductor = 'L1'): Conductor[
       return ['L1', 'L2', 'L3', 'N'];
   }
 }
+
+/** Secțiuni uzuale de conductor, în mm². */
+export const SECTIONS = ['0.75', '1', '1.5', '2.5', '4', '6', '10', '16', '25', '35'];
+
+/** Numele afișat: la alimentarea monofazată faza se numește simplu „L”. */
+export const conductorLabel = (c: Conductor, mono: boolean) => (mono && PHASES.includes(c) ? 'L' : c);

@@ -1,10 +1,29 @@
 import { FAMILY_BY_ID } from '../data/library';
-import { CONDUCTORS, type Conductor, PHASES } from '../model/conductors';
-import { type Device, type Project, RAIL_SIZES, canPlace, findDevice, nearestFreeSlot, newRail, usedModules } from '../model/project';
+import { useMemo } from 'preact/hooks';
+import { CONDUCTORS, type Conductor, PHASES, SECTIONS, conductorLabel } from '../model/conductors';
+import {
+  type Device,
+  type Project,
+  RAIL_SIZES,
+  type TerminalRef,
+  type Wire,
+  canPlace,
+  findDevice,
+  nearestFreeSlot,
+  newRail,
+  terminalConductor,
+  usedModules,
+  wireMismatch,
+} from '../model/project';
+import { WIRE_RESERVE_MM, routeWires } from '../model/wiring';
 
 interface Props {
   project: Project;
   selectedId: string | null;
+  selectedWireId: string | null;
+  /** Secțiunea folosită pentru firele noi. */
+  section: string;
+  onSectionChange(s: string): void;
   names: Map<string, string>;
   update(fn: (p: Project) => void, mergeKey?: string): void;
   onDuplicate(): void;
@@ -14,7 +33,7 @@ interface Props {
 
 export function ConductorChip({ c, mono }: { c: Conductor; mono?: boolean }) {
   const i = CONDUCTORS[c];
-  const label = mono && PHASES.includes(c) ? 'L' : c;
+  const label = conductorLabel(c, !!mono);
   return (
     <span class="chip" title={i.name}>
       <span
@@ -52,7 +71,9 @@ function applyDeviceChange(p: Project, id: string, change: (d: Device) => void):
   return `Nu încape pe rând: aparatul ar avea ${device.width} module.`;
 }
 
-function DeviceForm({ project, device, name, update, onDuplicate, onDelete, notify }: Omit<Props, 'selectedId' | 'names'> & { device: Device; name: string }) {
+type DeviceFormProps = Pick<Props, 'project' | 'update' | 'onDuplicate' | 'onDelete' | 'notify'> & { device: Device; name: string };
+
+function DeviceForm({ project, device, name, update, onDuplicate, onDelete, notify }: DeviceFormProps) {
   const f = FAMILY_BY_ID[device.family];
   const mono = project.supply === 'mono';
   const conductors = f.conductors(device.params, device.phase);
@@ -152,6 +173,10 @@ function DeviceForm({ project, device, name, update, onDuplicate, onDelete, noti
         </div>
       </div>
 
+      {(() => {
+        const n = project.wires.filter((w) => w.a.deviceId === device.id || w.b.deviceId === device.id).length;
+        return n > 0 ? <p class="muted small">{n} {n === 1 ? 'fir legat' : 'fire legate'} la acest aparat.</p> : null;
+      })()}
       <div class="row-btns">
         <button onClick={onDuplicate} title="Ctrl+D">
           Duplică
@@ -161,6 +186,88 @@ function DeviceForm({ project, device, name, update, onDuplicate, onDelete, noti
         </button>
       </div>
       <p class="muted small">Săgețile ← → mută aparatul pe șină. Ctrl+Z anulează.</p>
+    </div>
+  );
+}
+
+function WireForm({ project, wire, names, update, onDelete, onSectionChange }: Pick<Props, 'project' | 'names' | 'update' | 'onDelete' | 'onSectionChange'> & { wire: Wire }) {
+  const mono = project.supply === 'mono';
+  const route = useMemo(() => routeWires(project).get(wire.id), [project, wire.id]);
+  const meters = route ? (route.lengthMm + WIRE_RESERVE_MM) / 1000 : 0;
+  const end = (t: TerminalRef) => {
+    const c = terminalConductor(project, t);
+    return (
+      <span class="wire-end">
+        <b>{names.get(t.deviceId)}</b> · {t.side === 'top' ? 'sus' : 'jos'} · {c && <ConductorChip c={c} mono={mono} />}
+      </span>
+    );
+  };
+  const ca = terminalConductor(project, wire.a);
+  const cb = terminalConductor(project, wire.b);
+  const options: Conductor[] = mono ? ['L1', 'N', 'PE'] : ['L1', 'L2', 'L3', 'N', 'PE'];
+  return (
+    <div class="inspector-body">
+      <div class="insp-head" style={{ borderColor: CONDUCTORS[wire.conductor].color }}>
+        <div>
+          <b>Fir</b>
+          <p class="muted small">Legătura dintre două borne. Trece prin canalul de cablu.</p>
+        </div>
+      </div>
+      <div class="field">
+        <span>De la</span>
+        {end(wire.a)}
+      </div>
+      <div class="field">
+        <span>La</span>
+        {end(wire.b)}
+      </div>
+      <div class="grid2">
+        <Field label="Conductor (culoare)">
+          <select
+            value={wire.conductor}
+            onChange={(e) => {
+              const v = e.currentTarget.value as Conductor;
+              update((p) => (p.wires.find((w) => w.id === wire.id)!.conductor = v));
+            }}
+          >
+            {options.map((c) => (
+              <option key={c} value={c}>
+                {conductorLabel(c, mono)} – {CONDUCTORS[c].colorName}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Secțiune (mm²)">
+          <select
+            value={wire.section}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              onSectionChange(v);
+              update((p) => (p.wires.find((w) => w.id === wire.id)!.section = v));
+            }}
+          >
+            {SECTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s.replace('.', ',')}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <p class="muted small">Lungime estimată: ~{meters.toLocaleString('ro-RO', { maximumFractionDigits: 2 })} m (cu rezervă la capete).</p>
+      {wireMismatch(project, wire) && (
+        <p class="note">
+          Atenție: {ca !== cb && ca && cb
+            ? `firul leagă ${conductorLabel(ca, mono)} cu ${conductorLabel(cb, mono)}.`
+            : `culoarea firului nu se potrivește cu borna (${conductorLabel(ca ?? cb ?? wire.conductor, mono)}).`}
+        </p>
+      )}
+      <div class="row-btns">
+        <button class="danger" onClick={onDelete} title="Delete">
+          Șterge firul
+        </button>
+      </div>
+      <p class="muted small">Secțiunea aleasă se folosește și la firele noi.</p>
     </div>
   );
 }
@@ -247,6 +354,18 @@ function ProjectForm({ project, update, notify }: Pick<Props, 'project' | 'updat
       ))}
       <button onClick={() => update((p) => p.rails.push(newRail(p.rails.at(-1)?.modules ?? 18)))}>+ Adaugă rând</button>
 
+      <h3>Fire</h3>
+      {(() => {
+        const bad = project.wires.filter((w) => wireMismatch(project, w)).length;
+        return (
+          <p class="small">
+            {project.wires.length} {project.wires.length === 1 ? 'fir' : 'fire'}
+            {bad > 0 && <span class="warn-text"> · {bad} cu legături greșite (linie roșie punctată)</span>}
+            {project.wires.length === 0 && <span class="muted"> · apasă „Leagă fire” (tasta F) ca să tragi fire.</span>}
+          </p>
+        );
+      })()}
+
       <h3>Culori conductoare</h3>
       <div class="chips">
         {(['L1', 'L2', 'L3', 'N', 'PE'] as Conductor[]).map((c) => (
@@ -262,9 +381,12 @@ function ProjectForm({ project, update, notify }: Pick<Props, 'project' | 'updat
 
 export function Inspector(props: Props) {
   const hit = props.selectedId ? findDevice(props.project, props.selectedId) : undefined;
+  const wire = props.selectedWireId ? props.project.wires.find((w) => w.id === props.selectedWireId) : undefined;
   return (
     <aside class="panel inspector">
-      {hit ? (
+      {wire ? (
+        <WireForm {...props} wire={wire} />
+      ) : hit ? (
         <DeviceForm {...props} device={hit.device} name={props.names.get(hit.device.id) ?? ''} />
       ) : (
         <ProjectForm project={props.project} update={props.update} notify={props.notify} />

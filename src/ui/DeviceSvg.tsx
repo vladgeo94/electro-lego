@@ -1,10 +1,9 @@
 import { FAMILY_BY_ID } from '../data/library';
 import { CONDUCTORS, type Conductor } from '../model/conductors';
+import { BODY_H, M, TERM_BOT_Y, TERM_TOP_Y } from '../model/layout';
 import type { Device } from '../model/project';
 
-/** Unități de desen: 1 modul = 36 unități (17,5 mm în realitate). */
-export const M = 36;
-export const BODY_H = 150;
+export { BODY_H, M };
 
 const LAMP_COLORS: Record<string, string> = {
   Verde: '#3fb950',
@@ -197,12 +196,12 @@ export function DeviceSvg({ d, selected, ghost, invalid }: Props) {
       <text x={w / 2} y={11} font-size={9} text-anchor="middle" fill="#fff" font-weight={700}>
         {w >= 2 * M ? f.short : f.short.slice(0, 4)}
       </text>
-      <Terminals list={list} w={w} y={24} />
+      <Terminals list={list} w={w} y={TERM_TOP_Y} />
       <text x={w / 2} y={44} font-size={w >= 2 * M ? 12 : 10} text-anchor="middle" font-weight={700} fill="#1b2430">
         {f.rating(d.params)}
       </text>
       <Glyph d={d} w={w} />
-      <Terminals list={list} w={w} y={BODY_H - 12} />
+      <Terminals list={list} w={w} y={TERM_BOT_Y} />
     </g>
   );
 }

@@ -86,3 +86,76 @@ describe('salvare', () => {
     expect(p.rails[0].devices[0].params.idn).toBe('30');
   });
 });
+
+import { apartmentTemplate } from '../src/data/templates';
+import { pruneWires, wireMismatch } from '../src/model/project';
+import { routeWires, terminalPos, wireTotals } from '../src/model/wiring';
+import { DUCT, ductTop } from '../src/model/layout';
+
+describe('fire', () => {
+  it('exemplul are fire valide, fără greșeli', () => {
+    const p = apartmentTemplate();
+    expect(p.wires.length).toBe(10);
+    expect(p.wires.filter((w) => wireMismatch(p, w))).toHaveLength(0);
+  });
+  it('traseele sunt în unghi drept și trec prin canale', () => {
+    const p = apartmentTemplate();
+    const routes = routeWires(p);
+    expect(routes.size).toBe(p.wires.length);
+    for (const r of routes.values()) {
+      for (let i = 1; i < r.points.length; i++) {
+        const [a, b] = [r.points[i - 1], r.points[i]];
+        expect(a.x === b.x || a.y === b.y).toBe(true);
+      }
+      // al doilea punct e în interiorul unui canal
+      const y = r.points[1].y;
+      const k = [0, 1, 2].find((k) => y > ductTop(k) && y < ductTop(k) + DUCT);
+      expect(k).toBeDefined();
+      expect(r.lengthMm).toBeGreaterThan(0);
+    }
+  });
+  it('firele paralele din același canal nu se suprapun', () => {
+    const p = apartmentTemplate();
+    const routes = [...routeWires(p).values()];
+    const ys = routes.filter((r) => r.points.length === 4).map((r) => r.points[1].y);
+    // fire diferite pe același traseu orizontal trebuie să aibă benzi diferite
+    expect(new Set(ys).size).toBeGreaterThan(1);
+  });
+  it('borna de sus iese în canalul de deasupra, cea de jos în cel de dedesubt', () => {
+    const p = apartmentTemplate();
+    const d = p.rails[1].devices[0];
+    expect(terminalPos(p, { deviceId: d.id, side: 'top', index: 0 })?.duct).toBe(1);
+    expect(terminalPos(p, { deviceId: d.id, side: 'bottom', index: 0 })?.duct).toBe(2);
+    expect(terminalPos(p, { deviceId: d.id, side: 'top', index: 5 })).toBeUndefined();
+  });
+  it('ștergerea unui aparat scoate firele lui', () => {
+    const p = apartmentTemplate();
+    p.rails[0].devices.shift(); // generalul
+    pruneWires(p);
+    expect(p.wires.length).toBe(3);
+  });
+  it('marchează fază legată cu nul', () => {
+    const p = apartmentTemplate();
+    const w = p.wires[0];
+    w.b = { ...w.b, index: 1 };
+    expect(wireMismatch(p, w)).toBe(true);
+  });
+  it('lista de materiale conține metri de conductor pe culori', () => {
+    const p = apartmentTemplate();
+    const t = wireTotals(p);
+    expect(t.map((x) => `${x.conductor}-${x.section}`).sort()).toEqual(['L1-10', 'L1-6', 'N-10', 'N-2.5', 'N-6', 'PE-6'].sort());
+    for (const x of t) expect(x.meters * 2).toBe(Math.round(x.meters * 2));
+    const bom = buildBom(p);
+    const line = bom.find((l) => l.description.includes('10 mm², maro'));
+    expect(line?.unit).toBe('m');
+    expect(bomToCsv(bom)).toMatch(/H07V-K.*;\d+(,5)?;m/);
+  });
+  it('importul păstrează firele și scoate pe cele invalide', () => {
+    const p = apartmentTemplate();
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.wires.push({ a: { deviceId: 'nu-exista', side: 'top', index: 0 }, b: raw.wires[0].b, conductor: 'L1' });
+    expect(parseProject(raw).wires).toHaveLength(10);
+    delete raw.wires;
+    expect(parseProject(raw).wires).toEqual([]);
+  });
+});

@@ -1,7 +1,7 @@
 import { FAMILY_BY_ID, type FamilyId, type Params } from '../data/library';
 import type { Conductor } from './conductors';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const RAIL_SIZES = [12, 13, 18, 24, 36] as const;
 
 export interface Device {
@@ -29,6 +29,25 @@ export interface Rail {
   devices: Device[];
 }
 
+export type Side = 'top' | 'bottom';
+
+/** O bornă a unui aparat: sus (intrare) sau jos (ieșire), a câta din stânga. */
+export interface TerminalRef {
+  deviceId: string;
+  side: Side;
+  index: number;
+}
+
+/** Un fir între două borne. */
+export interface Wire {
+  id: string;
+  a: TerminalRef;
+  b: TerminalRef;
+  conductor: Conductor;
+  /** Secțiunea, în mm². */
+  section: string;
+}
+
 export interface Project {
   version: number;
   id: string;
@@ -38,6 +57,7 @@ export interface Project {
   notes: string;
   supply: 'mono' | 'tri';
   rails: Rail[];
+  wires: Wire[];
   createdAt: number;
   updatedAt: number;
 }
@@ -60,6 +80,7 @@ export function newProject(name = 'Tablou nou'): Project {
     notes: '',
     supply: 'mono',
     rails: [newRail(18), newRail(18)],
+    wires: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -138,7 +159,19 @@ export function parseProject(raw: unknown): Project {
     };
   });
   const now = Date.now();
-  return {
+  const okRef = (t: unknown): t is TerminalRef =>
+    !!t && typeof t === 'object' && typeof (t as TerminalRef).deviceId === 'string' &&
+    ((t as TerminalRef).side === 'top' || (t as TerminalRef).side === 'bottom') && Number.isInteger((t as TerminalRef).index);
+  const wires: Wire[] = (Array.isArray(p.wires) ? p.wires : [])
+    .filter((w) => w && okRef(w.a) && okRef(w.b))
+    .map((w) => ({
+      id: String(w.id || uid()),
+      a: { deviceId: w.a.deviceId, side: w.a.side, index: w.a.index },
+      b: { deviceId: w.b.deviceId, side: w.b.side, index: w.b.index },
+      conductor: (['L1', 'L2', 'L3', 'N', 'PE'].includes(w.conductor) ? w.conductor : 'L1') as Conductor,
+      section: String(w.section || '2.5'),
+    }));
+  const out: Project = {
     version: SCHEMA_VERSION,
     id: String(p.id || uid()),
     name: String(p.name || 'Proiect importat'),
@@ -147,9 +180,34 @@ export function parseProject(raw: unknown): Project {
     notes: String(p.notes ?? ''),
     supply: p.supply === 'tri' ? 'tri' : 'mono',
     rails,
+    wires,
     createdAt: Number(p.createdAt) || now,
     updatedAt: Number(p.updatedAt) || now,
   };
+  pruneWires(out);
+  return out;
+}
+
+/** Ce conductor are o bornă (după familia, polii și faza aparatului). */
+export function terminalConductor(p: Project, t: TerminalRef): Conductor | undefined {
+  const hit = findDevice(p, t.deviceId);
+  if (!hit) return;
+  return FAMILY_BY_ID[hit.device.family].conductors(hit.device.params, hit.device.phase)[t.index];
+}
+
+export const sameTerminal = (x: TerminalRef, y: TerminalRef) =>
+  x.deviceId === y.deviceId && x.side === y.side && x.index === y.index;
+
+/** Scoate firele legate la aparate șterse sau la borne care nu mai există (ex. după schimbarea polilor). */
+export function pruneWires(p: Project): void {
+  p.wires = p.wires.filter((w) => terminalConductor(p, w.a) && terminalConductor(p, w.b) && !sameTerminal(w.a, w.b));
+}
+
+/** Firul leagă conductoare diferite (ex. fază cu nul)? */
+export function wireMismatch(p: Project, w: Wire): boolean {
+  const ca = terminalConductor(p, w.a);
+  const cb = terminalConductor(p, w.b);
+  return ca !== w.conductor || cb !== w.conductor;
 }
 
 /** Denumiri automate de tip Q1, Q2, K1... în ordinea de pe șine (stânga → dreapta, sus → jos). */

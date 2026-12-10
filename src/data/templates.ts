@@ -1,4 +1,4 @@
-import { type Project, newDevice, newProject, newRail } from '../model/project';
+import { type Project, type Side, newDevice, newProject, newRail, terminalConductor, uid } from '../model/project';
 import type { FamilyId, Params } from './library';
 import { FAMILY_BY_ID } from './library';
 
@@ -43,5 +43,25 @@ export function apartmentTemplate(): Project {
     return rail;
   });
   p.rails[0].busbarPoles = 2;
+
+  // Câteva fire de exemplu: generalul alimentează descărcătorul, diferențialul și rândul 2
+  const [r0, r1] = p.rails.map((r) => r.devices);
+  const wire = (a: [string, Side, number], b: [string, Side, number], section: string) => {
+    const ta = { deviceId: a[0], side: a[1], index: a[2] };
+    const tb = { deviceId: b[0], side: b[1], index: b[2] };
+    p.wires.push({ id: uid(), a: ta, b: tb, conductor: terminalConductor(p, ta) ?? 'L1', section });
+  };
+  const [gen, spd, rcd] = r0;
+  const [ilum, baie, , , barN, barPE] = r1;
+  wire([gen.id, 'bottom', 0], [rcd.id, 'top', 0], '10');
+  wire([gen.id, 'bottom', 1], [rcd.id, 'top', 1], '10');
+  wire([gen.id, 'bottom', 0], [spd.id, 'top', 0], '6');
+  wire([gen.id, 'bottom', 1], [spd.id, 'top', 1], '6');
+  wire([spd.id, 'bottom', 2], [barPE.id, 'top', 0], '6');
+  wire([gen.id, 'bottom', 0], [ilum.id, 'top', 0], '6');
+  wire([gen.id, 'bottom', 0], [baie.id, 'top', 0], '6');
+  wire([gen.id, 'bottom', 1], [barN.id, 'top', 0], '6');
+  wire([barN.id, 'bottom', 0], [ilum.id, 'top', 1], '2.5');
+  wire([barN.id, 'bottom', 0], [baie.id, 'top', 1], '2.5');
   return p;
 }

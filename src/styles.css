@@ -535,3 +535,85 @@ button:focus-visible {
     background: #fff;
   }
 }
+
+/* ---------- Fire ---------- */
+.toolswitch {
+  display: flex;
+  margin-left: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.topbar .toolswitch button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.topbar .toolswitch button.on,
+.topbar .toolswitch button.on:hover {
+  background: var(--copper);
+  color: #fff;
+  font-weight: 700;
+}
+.canvas {
+  position: relative;
+}
+.hint {
+  position: sticky;
+  top: 10px;
+  z-index: 5;
+  width: fit-content;
+  margin: 10px auto -34px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+.enclosure {
+  padding: 0;
+  overflow: hidden;
+}
+.board-svg {
+  display: block;
+  user-select: none;
+  touch-action: none;
+}
+.tool-wire .device {
+  cursor: default;
+}
+.wire {
+  cursor: pointer;
+}
+.wire:hover path:nth-last-child(3) {
+  stroke-width: 4;
+}
+body.dragging .wire,
+body.dragging .term-hits {
+  pointer-events: none;
+}
+.term-hit {
+  fill: rgba(217, 130, 43, 0.08);
+  stroke: var(--copper);
+  stroke-width: 1.5;
+  cursor: crosshair;
+}
+.term-hit:hover {
+  fill: rgba(217, 130, 43, 0.35);
+  stroke-width: 2.5;
+}
+.term-hit.active {
+  fill: rgba(217, 130, 43, 0.6);
+  stroke-width: 3;
+}
+.wire-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.warn-text {
+  color: var(--danger);
+  font-weight: 600;
+}

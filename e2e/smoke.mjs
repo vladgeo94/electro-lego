@@ -18,11 +18,11 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
 await page.goto(URL);
 await page.getByRole('button', { name: '+ Tablou nou' }).click();
-await page.waitForSelector('svg[data-rail-id]');
-assert((await page.locator('svg[data-rail-id]').count()) === 2, 'proiect nou cu 2 rânduri');
+await page.waitForSelector('g[data-rail-id]');
+assert((await page.locator('g[data-rail-id]').count()) === 2, 'proiect nou cu 2 rânduri');
 
 // Tragere RCD pe primul rând, la început
-const rail = page.locator('svg[data-rail-id]').first();
+const rail = page.locator('g[data-rail-id] .rail-area').first();
 const rb = await rail.boundingBox();
 const lib = await page.locator('[data-family="rcd"]').boundingBox();
 await page.mouse.move(lib.x + lib.width / 2, lib.y + lib.height / 2);
@@ -43,7 +43,7 @@ await page.getByPlaceholder('scris de tine').first().fill('ABC-123');
 await page.locator('label.field', { hasText: 'Curent nominal' }).locator('select').selectOption('10');
 
 // SPD pe rândul 2 prin tragere
-const rail2 = await page.locator('svg[data-rail-id]').nth(1).boundingBox();
+const rail2 = await page.locator('g[data-rail-id] .rail-area').nth(1).boundingBox();
 const spd = await page.locator('[data-family="spd"]').boundingBox();
 await page.mouse.move(spd.x + spd.width / 2, spd.y + spd.height / 2);
 await page.mouse.down();
@@ -52,23 +52,46 @@ await page.mouse.up();
 assert((await page.locator('g.device').count()) === 6, 'SPD pe rândul 2');
 
 // Mutare: tragem primul MCB de pe rândul 1 pe rândul 2
-const firstMcb = page.locator('svg[data-rail-id]').first().locator('g.device').nth(1);
+const firstMcb = page.locator('g[data-rail-id]').first().locator('g.device').nth(1);
 const mb = await firstMcb.boundingBox();
 await page.mouse.move(mb.x + mb.width / 2, mb.y + 60);
 await page.mouse.down();
 await page.mouse.move(rail2.x + 20, rail2.y + 100, { steps: 10 });
 await page.mouse.up();
-assert((await page.locator('svg[data-rail-id]').nth(1).locator('g.device').count()) === 2, 'mutare între rânduri');
+assert((await page.locator('g[data-rail-id]').nth(1).locator('g.device').count()) === 2, 'mutare între rânduri');
 
 // Ștergere + anulare
-await page.locator('svg[data-rail-id]').nth(1).locator('g.device').first().click();
+await page.locator('g[data-rail-id]').nth(1).locator('g.device').first().click();
 await page.keyboard.press('Delete');
 assert((await page.locator('g.device').count()) === 5, 'Delete șterge');
 await page.keyboard.press('Control+z');
 assert((await page.locator('g.device').count()) === 6, 'Ctrl+Z anulează');
 
+// Fire: modul „Leagă fire”, clic pe borna de jos a RCD, apoi pe borna de sus a primului MCB
+await page.keyboard.press('f');
+const ids = await page.locator('g[data-rail-id]').first().locator('g.device').evaluateAll((els) => els.map((e) => e.getAttribute('data-device-id')));
+await page.locator(`[data-term="${ids[0]}:bottom:0"]`).click();
+await page.locator(`[data-term="${ids[1]}:top:0"]`).click();
+assert((await page.locator('g.wire').count()) === 1, 'fir tras între RCD și MCB');
+assert(await page.getByText('Lungime estimată').isVisible(), 'panoul firului arată lungimea');
+await page.locator(`[data-term="${ids[0]}:bottom:1"]`).click();
+await page.locator(`[data-term="${ids[1]}:top:1"]`).click();
+// fază cu nul → avertisment
+await page.locator(`[data-term="${ids[0]}:bottom:0"]`).click();
+await page.locator(`[data-term="${ids[2]}:top:1"]`).click();
+assert(await page.getByText('Atenție: legi L1 cu N.').isVisible(), 'avertisment fază cu nul');
+assert((await page.locator('g.wire').count()) === 3, '3 fire');
+await page.keyboard.press('Delete');
+assert((await page.locator('g.wire').count()) === 2, 'firul greșit se șterge cu Delete');
+// fir între rânduri: N de la RCD la SPD de pe rândul 2
+const spdId = await page.locator('g[data-rail-id]').nth(1).locator('g.device').last().getAttribute('data-device-id');
+await page.locator(`[data-term="${ids[0]}:bottom:0"]`).click();
+await page.locator(`[data-term="${spdId}:top:0"]`).click();
+assert((await page.locator('g.wire').count()) === 3, 'fir între rânduri, prin canalul lateral');
+await page.keyboard.press('m');
+
 // Selectez un MCB și pun nume pentru captură
-await page.locator('svg[data-rail-id]').first().locator('g.device').nth(1).click();
+await page.locator('g[data-rail-id]').first().locator('g.device').nth(1).click();
 await page.getByPlaceholder('ex. Prize bucătărie').fill('Prize camere');
 await page.waitForSelector('.save.saved');
 await page.waitForTimeout(500);
@@ -76,7 +99,7 @@ await page.screenshot({ path: `${OUT}/1-tablou.png` });
 
 // Reîncărcare → proiectul e tot acolo
 await page.reload();
-await page.waitForSelector('svg[data-rail-id]');
+await page.waitForSelector('g[data-rail-id]');
 assert((await page.locator('g.device').count()) === 6, 'proiectul rămâne după reîncărcare');
 
 // Lista de materiale
@@ -86,13 +109,15 @@ assert(txt.includes('ABC-123'), 'codul apare în listă');
 assert(/Întrerupător automat 1P\+N C10 6kA/.test(txt), 'MCB modificat la 10A apare în listă');
 assert(/Descărcător supratensiune T2/.test(txt), 'SPD în listă');
 assert(/Mască pentru module libere/.test(txt), 'măști pentru module libere');
+assert(/H07V-K/.test(txt), 'conductoare în lista de materiale');
 await page.screenshot({ path: `${OUT}/2-materiale.png`, fullPage: true });
 
 // Exemplu apartament
 await page.goto(URL);
 await page.getByRole('button', { name: /exemplu/ }).click();
-await page.waitForSelector('svg[data-rail-id]');
+await page.waitForSelector('g[data-rail-id]');
 assert((await page.locator('g.device').count()) === 12, 'exemplu apartament încărcat');
+assert((await page.locator('g.wire').count()) === 10, 'exemplul are 10 fire');
 await page.waitForTimeout(300);
 await page.screenshot({ path: `${OUT}/3-exemplu-apartament.png` });
 await page.goto(URL);

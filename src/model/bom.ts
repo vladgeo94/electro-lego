@@ -1,5 +1,7 @@
 import { FAMILY_BY_ID } from '../data/library';
+import { CONDUCTORS } from './conductors';
 import { type Project, usedModules } from './project';
+import { wireTotals } from './wiring';
 
 export interface BomLine {
   description: string;
@@ -38,7 +40,21 @@ export function buildBom(p: Project): BomLine[] {
     add({ category: 'Carcasă', description: 'Mască pentru module libere (1 modul)', code: '', manufacturer: '', unit: 'buc.' }, free);
   }
 
-  const order = ['Protecție', 'Comandă', 'Conexiuni', 'Semnalizare și măsură', 'Carcasă'];
+  for (const t of wireTotals(p)) {
+    const c = CONDUCTORS[t.conductor];
+    add(
+      {
+        category: 'Conductoare',
+        description: `Conductor flexibil H07V-K (MYF) ${t.section.replace('.', ',')} mm², ${c.colorName} – ${t.count} ${t.count === 1 ? 'fir' : 'fire'} (estimat)`,
+        code: '',
+        manufacturer: '',
+        unit: 'm',
+      },
+      t.meters,
+    );
+  }
+
+  const order = ['Protecție', 'Comandă', 'Conexiuni', 'Semnalizare și măsură', 'Conductoare', 'Carcasă'];
   return [...lines.values()].sort(
     (a, b) => order.indexOf(a.category) - order.indexOf(b.category) || a.description.localeCompare(b.description, 'ro'),
   );
@@ -52,6 +68,6 @@ const csvCell = (v: string | number) => {
 /** CSV cu „;” și BOM UTF-8, ca să se deschidă corect în Excel (setări românești). */
 export function bomToCsv(lines: BomLine[]): string {
   const rows = [['Nr.', 'Categorie', 'Denumire', 'Cod', 'Producător', 'Cantitate', 'UM']];
-  lines.forEach((l, i) => rows.push([String(i + 1), l.category, l.description, l.code, l.manufacturer, String(l.qty), l.unit]));
+  lines.forEach((l, i) => rows.push([String(i + 1), l.category, l.description, l.code, l.manufacturer, String(l.qty).replace('.', ','), l.unit]));
   return '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n') + '\r\n';
 }

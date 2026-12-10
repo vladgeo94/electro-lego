@@ -1,10 +1,10 @@
+import { useMemo } from 'preact/hooks';
 import { FAMILY_BY_ID } from '../data/library';
-import { type Device, type Project, usedModules } from '../model/project';
-import { BODY_H, DeviceSvg, M } from './DeviceSvg';
-
-export const TOP = 18;
-const LABEL_H = 36;
-export const RAIL_SVG_H = TOP + BODY_H + LABEL_H;
+import { CONDUCTORS } from '../model/conductors';
+import { BODY_H, DUCT, LABEL_H, M, RAIL_H, SIDE, TOP, boardSize, ductTop, railY } from '../model/layout';
+import { type Device, type Project, type TerminalRef, sameTerminal, usedModules, wireMismatch } from '../model/project';
+import { type Pt, routeWires, terminalPos } from '../model/wiring';
+import { DeviceSvg } from './DeviceSvg';
 
 export interface Preview {
   railId: string;
@@ -12,15 +12,25 @@ export interface Preview {
   valid: boolean;
 }
 
+export type Tool = 'move' | 'wire';
+
 interface Props {
   project: Project;
   zoom: number;
+  tool: Tool;
   selectedId: string | null;
+  selectedWireId: string | null;
   movingId: string | null;
   preview: Preview | null;
   names: Map<string, string>;
-  onSelect(id: string | null): void;
+  /** Prima bornă aleasă când tragi un fir. */
+  wireStart: TerminalRef | null;
+  /** Poziția mouse-ului (în unități de desen) cât timp tragi un fir. */
+  cursor: Pt | null;
+  onSelectWire(id: string | null): void;
   onDevicePointerDown(e: PointerEvent, d: Device): void;
+  onTerminalClick(t: TerminalRef): void;
+  onBackgroundClick(): void;
 }
 
 const fit = (s: string, w: number) => {
@@ -28,86 +38,209 @@ const fit = (s: string, w: number) => {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 };
 
-/** Cofretul: rânduri de șină DIN cu aparatele montate. */
-export function Board({ project, zoom, selectedId, movingId, preview, names, onSelect, onDevicePointerDown }: Props) {
-  const maxMod = Math.max(...project.rails.map((r) => r.modules), 12);
+/** Traseu cu colțuri ușor rotunjite. */
+const pathOf = (pts: Pt[]) => {
+  let d = `M${pts[0].x},${pts[0].y}`;
+  const unit = (p: Pt, q: Pt) => {
+    const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    return { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
+  };
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    const r = Math.min(5, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+    const i1 = unit(b, a);
+    const i2 = unit(b, c);
+    d += `L${b.x + i1.x * r},${b.y + i1.y * r}Q${b.x},${b.y} ${b.x + i2.x * r},${b.y + i2.y * r}`;
+  }
+  const last = pts[pts.length - 1];
+  return d + `L${last.x},${last.y}`;
+};
+
+/** Cofretul: rânduri de șină DIN, canale de cablu, aparate și fire. */
+export function Board(props: Props) {
+  const { project, zoom, tool, selectedId, selectedWireId, movingId, preview, names, wireStart, cursor } = props;
+  const { innerW, width, height } = boardSize(project.rails);
+  const routes = useMemo(() => routeWires(project), [project]);
+  const startPos = wireStart ? terminalPos(project, wireStart) : undefined;
+
   return (
-    <div class="board" style={{ '--zoom': zoom } as never} onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)}>
-      <div class="enclosure" style={{ width: `${maxMod * M * zoom + 48}px` }}>
-        {project.rails.map((rail, ri) => {
-          const W = rail.modules * M;
-          const used = usedModules(rail);
-          const pv = preview && preview.railId === rail.id ? preview : null;
-          return (
-            <div class="rail-row" key={rail.id}>
-              <div class="rail-caption">
-                <b>Rândul {ri + 1}</b>
-                <span class={used > rail.modules ? 'warn' : ''}>
-                  {rail.busbarPoles > 0 && `pieptene ${rail.busbarPoles}P · `}
+    <div class={`board tool-${tool}`} onPointerDown={(e) => e.target === e.currentTarget && props.onBackgroundClick()}>
+      <div class="enclosure" style={{ width: `${width * zoom + 4}px` }}>
+        <svg
+          class="board-svg"
+          data-board
+          width={width * zoom}
+          height={height * zoom}
+          viewBox={`0 0 ${width} ${height}`}
+          onPointerDown={(e) => {
+            const t = e.target as Element;
+            if (t.classList.contains('bg') || t.closest('.duct') || t.classList.contains('rail-area')) props.onBackgroundClick();
+          }}
+        >
+          <rect class="bg" x={0} y={0} width={width} height={height} fill="#e9e6df" />
+
+          {/* Canale de cablu */}
+          <g class="duct">
+            {Array.from({ length: project.rails.length + 1 }, (_, k) => (
+              <g key={k}>
+                <rect x={SIDE - 4} y={ductTop(k) + 6} width={innerW + 8} height={DUCT - 12} rx={3} fill="#dcd8cf" stroke="#c9c3b6" />
+                <rect x={SIDE - 4} y={ductTop(k) + DUCT / 2 - 0.5} width={innerW + 8} height={1} fill="#cfc9bc" />
+              </g>
+            ))}
+            <rect x={6} y={6} width={SIDE - 12} height={height - 12} rx={3} fill="#dcd8cf" stroke="#c9c3b6" />
+            <rect x={SIDE + innerW + 6} y={6} width={SIDE - 12} height={height - 12} rx={3} fill="#dcd8cf" stroke="#c9c3b6" />
+          </g>
+
+          {project.rails.map((rail, ri) => {
+            const W = rail.modules * M;
+            const y0 = railY(ri);
+            const used = usedModules(rail);
+            const pv = preview && preview.railId === rail.id ? preview : null;
+            return (
+              <g key={rail.id} data-rail-id={rail.id}>
+                <text x={SIDE} y={y0 - 5} font-size={11} font-weight={700} fill="#4a463e" pointer-events="none">
+                  Rândul {ri + 1}
+                </text>
+                <text x={SIDE + W} y={y0 - 5} font-size={11} text-anchor="end" fill={used > rail.modules ? '#b42318' : '#6f6a60'} pointer-events="none">
+                  {rail.busbarPoles > 0 ? `pieptene ${rail.busbarPoles}P · ` : ''}
                   {used}/{rail.modules} module
-                </span>
-              </div>
-              <svg
-                data-rail-id={rail.id}
-                class="rail-svg"
-                width={W * zoom}
-                height={RAIL_SVG_H * zoom}
-                viewBox={`0 0 ${W} ${RAIL_SVG_H}`}
-                onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)}
-              >
-                {/* Șina DIN 35 mm */}
-                <rect x={0} y={TOP + BODY_H / 2 - 30} width={W} height={60} fill="#c9cdd2" stroke="#9097a0" />
-                <rect x={0} y={TOP + BODY_H / 2 - 22} width={W} height={44} fill="#b3b9c0" />
-                {Array.from({ length: rail.modules }, (_, i) => (
-                  <g key={i} class="slot">
-                    <rect x={i * M + 10} y={TOP + BODY_H / 2 - 6} width={M - 20} height={12} rx={3} fill="#9aa1a9" />
-                    <text x={i * M + M / 2} y={TOP - 5} font-size={8} text-anchor="middle" fill="#8a8172">
-                      {i + 1}
-                    </text>
+                </text>
+                {/* Zona în care se pun aparatele (folosită și la calculul tragerii) */}
+                <rect class="rail-area" x={SIDE} y={y0} width={W} height={RAIL_H} fill="transparent" />
+                <g pointer-events="none">
+                  <rect x={SIDE} y={y0 + TOP + BODY_H / 2 - 30} width={W} height={60} fill="#c9cdd2" stroke="#9097a0" />
+                  <rect x={SIDE} y={y0 + TOP + BODY_H / 2 - 22} width={W} height={44} fill="#b3b9c0" />
+                  {Array.from({ length: rail.modules }, (_, i) => (
+                    <g key={i}>
+                      <rect x={SIDE + i * M + 10} y={y0 + TOP + BODY_H / 2 - 6} width={M - 20} height={12} rx={3} fill="#9aa1a9" />
+                      <text x={SIDE + i * M + M / 2} y={y0 + TOP - 5} font-size={8} text-anchor="middle" fill="#8a8172">
+                        {i + 1}
+                      </text>
+                    </g>
+                  ))}
+                </g>
+                {rail.devices.map((d) => (
+                  <g
+                    key={d.id}
+                    class="device"
+                    data-device-id={d.id}
+                    transform={`translate(${SIDE + d.x * M},${y0 + TOP})`}
+                    opacity={movingId === d.id ? 0.3 : 1}
+                    onPointerDown={(e) => props.onDevicePointerDown(e as unknown as PointerEvent, d)}
+                  >
+                    <title>{`${names.get(d.id) ?? ''} – ${FAMILY_BY_ID[d.family].describe(d.params)}${d.label ? `\n${d.label}` : ''}`}</title>
+                    <DeviceSvg d={d} selected={selectedId === d.id} />
                   </g>
                 ))}
-                {rail.devices.map((d) => {
-                  const w = d.width * M;
-                  const name = names.get(d.id) ?? '';
-                  const f = FAMILY_BY_ID[d.family];
-                  return (
-                    <g
-                      key={d.id}
-                      class="device"
-                      data-device-id={d.id}
-                      transform={`translate(${d.x * M},${TOP})`}
-                      opacity={movingId === d.id ? 0.3 : 1}
-                      onPointerDown={(e) => onDevicePointerDown(e as unknown as PointerEvent, d)}
-                    >
-                      <title>{`${name} – ${f.describe(d.params)}${d.label ? `\n${d.label}` : ''}`}</title>
-                      <DeviceSvg d={d} selected={selectedId === d.id} />
-                      <g transform={`translate(0,${BODY_H})`}>
-                        <rect x={1} y={3} width={w - 2} height={LABEL_H - 6} rx={2} fill="#fffdf6" stroke="#ddd5c3" />
-                        <text x={w / 2} y={15} font-size={9} font-weight={700} text-anchor="middle" fill="#1f3a5f">
-                          {name}
-                        </text>
-                        <text x={w / 2} y={26} font-size={8.5} text-anchor="middle" fill="#333">
-                          {fit(d.label, w)}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-                {/* Bară pieptene */}
                 {rail.busbarPoles > 0 && (
-                  <g pointer-events="none">
-                    <rect x={2} y={TOP + 16} width={W - 4} height={5} rx={2} fill="#c97b3a" opacity={0.75} />
-                  </g>
+                  <rect x={SIDE + 2} y={y0 + TOP + 16} width={W - 4} height={5} rx={2} fill="#c97b3a" opacity={0.75} pointer-events="none" />
                 )}
                 {pv && (
-                  <g transform={`translate(${pv.device.x * M},${TOP})`} pointer-events="none">
+                  <g transform={`translate(${SIDE + pv.device.x * M},${y0 + TOP})`} pointer-events="none">
                     <DeviceSvg d={pv.device} ghost invalid={!pv.valid} />
                   </g>
                 )}
-              </svg>
-            </div>
-          );
-        })}
+              </g>
+            );
+          })}
+
+          {/* Fire */}
+          <g class="wires">
+            {project.wires.map((w) => {
+              const r = routes.get(w.id);
+              if (!r) return null;
+              const c = CONDUCTORS[w.conductor];
+              const d = pathOf(r.points);
+              const sel = selectedWireId === w.id;
+              const bad = wireMismatch(project, w);
+              const ends = [r.points[0], r.points[r.points.length - 1]];
+              return (
+                <g
+                  key={w.id}
+                  class={`wire${sel ? ' selected' : ''}`}
+                  data-wire-id={w.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    props.onSelectWire(w.id);
+                  }}
+                >
+                  <path d={d} fill="none" stroke="transparent" stroke-width={10} />
+                  {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={9} stroke-linejoin="round" opacity={0.5} />}
+                  <path d={d} fill="none" stroke="#fff" stroke-width={4.6} stroke-linejoin="round" opacity={0.9} />
+                  <path d={d} fill="none" stroke={c.color} stroke-width={3} stroke-linejoin="round" />
+                  {c.stripe && <path d={d} fill="none" stroke={c.stripe} stroke-width={3} stroke-dasharray="6 6" />}
+                  {bad && <path d={d} fill="none" stroke="#e5484d" stroke-width={1.4} stroke-dasharray="3 3" />}
+                  {ends.map((p, i) => (
+                    <circle key={i} cx={p.x} cy={p.y} r={3.2} fill={c.color} stroke="#fff" stroke-width={1} />
+                  ))}
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Etichetele aparatelor, peste fire (firele trec „pe sub” etichetă) */}
+          <g pointer-events="none">
+            {project.rails.map((rail, ri) =>
+              rail.devices.map((d) => {
+                const w = d.width * M;
+                return (
+                  <g key={d.id} transform={`translate(${SIDE + d.x * M},${railY(ri) + TOP + BODY_H})`} opacity={movingId === d.id ? 0.3 : 1}>
+                    <rect x={1} y={3} width={w - 2} height={LABEL_H - 6} rx={2} fill="#fffdf6" stroke="#ddd5c3" />
+                    <text x={w / 2} y={15} font-size={9} font-weight={700} text-anchor="middle" fill="#1f3a5f">
+                      {names.get(d.id)}
+                    </text>
+                    <text x={w / 2} y={26} font-size={8.5} text-anchor="middle" fill="#333">
+                      {fit(d.label, w)}
+                    </text>
+                  </g>
+                );
+              }),
+            )}
+          </g>
+
+          {/* Bornele pe care se poate da clic, doar în modul „Leagă fire” */}
+          {tool === 'wire' && (
+            <g class="term-hits">
+              {project.rails.flatMap((rail) =>
+                rail.devices.flatMap((d) => {
+                  const n = FAMILY_BY_ID[d.family].conductors(d.params, d.phase).length;
+                  return (['top', 'bottom'] as const).flatMap((side) =>
+                    Array.from({ length: n }, (_, index) => {
+                      const t: TerminalRef = { deviceId: d.id, side, index };
+                      const pos = terminalPos(project, t)!;
+                      const active = !!wireStart && sameTerminal(wireStart, t);
+                      return (
+                        <circle
+                          key={`${d.id}-${side}-${index}`}
+                          class={`term-hit${active ? ' active' : ''}`}
+                          data-term={`${d.id}:${side}:${index}`}
+                          cx={pos.x}
+                          cy={pos.y}
+                          r={8}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            props.onTerminalClick(t);
+                          }}
+                        />
+                      );
+                    }),
+                  );
+                }),
+              )}
+            </g>
+          )}
+
+          {startPos && cursor && (
+            <path
+              d={`M${startPos.x},${startPos.y}L${cursor.x},${cursor.y}`}
+              stroke="#d9822b"
+              stroke-width={2.5}
+              stroke-dasharray="6 4"
+              fill="none"
+              pointer-events="none"
+            />
+          )}
+        </svg>
       </div>
     </div>
   );
