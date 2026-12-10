@@ -617,3 +617,40 @@ body.dragging .term-hits {
   color: var(--danger);
   font-weight: 600;
 }
+
+.seg-handle.ns {
+  cursor: ns-resize;
+}
+.seg-handle.ew {
+  cursor: ew-resize;
+}
+.seg-toggle {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.seg-toggle button {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+.seg-toggle button + button {
+  border-left: 1px solid var(--line);
+}
+.seg-toggle button.on {
+  background: var(--navy);
+  color: #fff;
+  font-weight: 700;
+}
+button.linklike {
+  border: none;
+  background: none;
+  padding: 2px 0;
+  color: var(--navy);
+  text-decoration: underline;
+  text-align: left;
+  font-size: 12px;
+}

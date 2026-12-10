@@ -47,77 +47,144 @@ export interface Route {
   points: Pt[];
   /** Lungimea traseului desenat, în mm. */
   lengthMm: number;
+  /** Segmentele care se pot muta de mână: `from` = indicele primului punct al segmentului. */
+  segments: { kind: SegKind; from: number; duct?: number; side?: 'L' | 'R' }[];
+  /** Marginea pe care trece firul (doar pentru firele dintre canale diferite). */
+  side?: 'L' | 'R';
 }
 
-/** Așază segmente paralele pe „benzi” diferite, ca să nu se suprapună. */
-function assignLanes(items: { key: string; lo: number; hi: number }[], gap: number): Map<string, number> {
+interface LaneItem {
+  key: string;
+  lo: number;
+  hi: number;
+  /** Banda aleasă de utilizator (dacă a mutat firul de mână). */
+  fixed?: number;
+}
+
+/** Așază segmentele paralele pe „benzi” diferite, ca să nu se suprapună. Benzile fixate de utilizator se respectă. */
+function assignLanes(items: LaneItem[], gap: number): Map<string, number> {
   const lanes: number[][] = []; // pentru fiecare bandă: capetele intervalelor ocupate [lo, hi, lo, hi...]
   const out = new Map<string, number>();
-  for (const it of [...items].sort((a, b) => a.lo - b.lo || b.hi - a.hi)) {
+  const take = (lane: number, it: LaneItem) => {
+    while (lanes.length <= lane) lanes.push([]);
+    lanes[lane].push(it.lo, it.hi);
+    out.set(it.key, lane);
+  };
+  for (const it of items) if (it.fixed !== undefined) take(it.fixed, it);
+  for (const it of items.filter((i) => i.fixed === undefined).sort((a, b) => a.lo - b.lo || b.hi - a.hi)) {
     let lane = lanes.findIndex((occ) => {
       for (let i = 0; i < occ.length; i += 2) if (it.lo < occ[i + 1] + gap && occ[i] < it.hi + gap) return false;
       return true;
     });
-    if (lane < 0) lane = lanes.push([]) - 1;
-    lanes[lane].push(it.lo, it.hi);
-    out.set(it.key, lane);
+    if (lane < 0) lane = lanes.length;
+    take(lane, it);
   }
   return out;
 }
 
-/** Benzile din mijlocul canalului spre margini: 0, +1, -1, +2, -2… */
+/** Benzile din mijlocul canalului spre margini: 0, +1, -1, +2, -2… (în unități de desen) */
 const laneOffset = (lane: number, max: number) => {
   const l = lane % max;
   return (l % 2 === 0 ? l / 2 : -(l + 1) / 2) * LANE;
 };
+/** Inversul lui laneOffset: din decalaj (multiplu de LANE) în indicele benzii. */
+const laneOfOffset = (off: number) => {
+  const k = Math.round(off / LANE);
+  return k >= 0 ? 2 * k : -2 * k - 1;
+};
+
+/** Cât de departe de mijlocul canalului orizontal poate sta un fir. */
+export const DUCT_MAX_OFF = Math.floor((DUCT / 2 - 7) / LANE) * LANE;
+/** Distanța minimă / maximă a unui fir față de marginea interioară a canalului lateral. */
+export const SIDE_MIN_OFF = 8;
+export const SIDE_MAX_OFF = SIDE_MIN_OFF + Math.floor((SIDE - 10 - SIDE_MIN_OFF) / LANE) * LANE;
+
+export const snapLane = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v / LANE) * LANE));
+
+export type SegKind = 'a' | 's' | 'b';
 
 /**
  * Traseele firelor: din bornă în canalul de cablu, pe orizontală prin canal,
- * iar între rânduri diferite prin canalul vertical de pe margine.
+ * iar între rânduri diferite prin canalul vertical de pe o margine.
+ * Firele dintre rânduri se împart echilibrat pe stânga și pe dreapta.
  */
 export function routeWires(p: Project): Map<string, Route> {
   const { innerW } = boardSize(p.rails);
-  const ductLanes = Math.max(1, Math.floor((DUCT - 10) / LANE));
-  const sideLanes = Math.max(1, Math.floor((SIDE - 10) / LANE));
+  const ductLanes = (2 * DUCT_MAX_OFF) / LANE + 1;
+  const sideLanes = Math.max(1, (SIDE_MAX_OFF - SIDE_MIN_OFF) / LANE + 1);
+  const leftX = SIDE;
+  const rightX = SIDE + innerW;
 
   interface Plan {
     w: Wire;
     A: TerminalPos;
     B: TerminalPos;
     side?: 'L' | 'R';
+    /** Cât de mult mai lung e traseul pe dreapta decât pe stânga. */
+    extraR: number;
   }
   const plans: Plan[] = [];
   for (const w of p.wires) {
     const A = terminalPos(p, w.a);
     const B = terminalPos(p, w.b);
     if (!A || !B) continue;
-    const plan: Plan = { w, A, B };
-    if (A.duct !== B.duct) plan.side = (A.x + B.x) / 2 <= SIDE + innerW / 2 ? 'L' : 'R';
+    const costL = A.x - leftX + (B.x - leftX);
+    const costR = rightX - A.x + (rightX - B.x);
+    const plan: Plan = { w, A, B, extraR: costR - costL };
+    if (A.duct !== B.duct) plan.side = w.route?.side ?? (costL <= costR ? 'L' : 'R');
     plans.push(plan);
+  }
+
+  // 0. Echilibrare: mutăm pe cealaltă margine firele „automate” care se lungesc cel mai puțin
+  const auto = plans.filter((pl) => pl.side && !pl.w.route?.side);
+  const count = (s: 'L' | 'R') => plans.filter((pl) => pl.side === s).length;
+  for (let guard = 0; guard < plans.length; guard++) {
+    const diff = count('L') - count('R');
+    if (Math.abs(diff) <= 1) break;
+    const from = diff > 0 ? 'L' : 'R';
+    const cand = auto
+      .filter((pl) => pl.side === from)
+      .sort((x, y) => (from === 'L' ? x.extraR - y.extraR : y.extraR - x.extraR))[0];
+    if (!cand) break;
+    cand.side = from === 'L' ? 'R' : 'L';
   }
 
   // 1. Benzi în canalele verticale (după intervalul de canale străbătut)
   const sideX = new Map<string, number>();
   for (const s of ['L', 'R'] as const) {
-    const items = plans
+    const items: LaneItem[] = plans
       .filter((pl) => pl.side === s)
-      .map((pl) => ({ key: pl.w.id, lo: ductTop(Math.min(pl.A.duct, pl.B.duct)), hi: ductTop(Math.max(pl.A.duct, pl.B.duct)) + DUCT }));
+      .map((pl) => {
+        const fx = pl.w.route?.x;
+        return {
+          key: pl.w.id,
+          lo: ductTop(Math.min(pl.A.duct, pl.B.duct)),
+          hi: ductTop(Math.max(pl.A.duct, pl.B.duct)) + DUCT,
+          fixed: fx === undefined ? undefined : Math.round((snapLane(fx, SIDE_MIN_OFF, SIDE_MAX_OFF) - SIDE_MIN_OFF) / LANE),
+        };
+      });
     for (const [key, lane] of assignLanes(items, 1)) {
-      const off = 8 + (lane % sideLanes) * LANE;
-      sideX.set(key, s === 'L' ? SIDE - off : SIDE + innerW + off);
+      const off = SIDE_MIN_OFF + (lane % sideLanes) * LANE;
+      sideX.set(key, s === 'L' ? leftX - off : rightX + off);
     }
   }
 
   // 2. Benzi în canalele orizontale
-  const segs: Record<number, { key: string; lo: number; hi: number }[]> = {};
-  const addSeg = (duct: number, key: string, x1: number, x2: number) =>
-    (segs[duct] ??= []).push({ key, lo: Math.min(x1, x2), hi: Math.max(x1, x2) });
+  const segs: Record<number, LaneItem[]> = {};
+  const addSeg = (duct: number, key: string, x1: number, x2: number, fixedOff?: number) =>
+    (segs[duct] ??= []).push({
+      key,
+      lo: Math.min(x1, x2),
+      hi: Math.max(x1, x2),
+      fixed: fixedOff === undefined ? undefined : laneOfOffset(snapLane(fixedOff, -DUCT_MAX_OFF, DUCT_MAX_OFF)),
+    });
   for (const pl of plans) {
-    if (!pl.side) addSeg(pl.A.duct, `${pl.w.id}:a`, pl.A.x, pl.B.x);
+    const r = pl.w.route;
+    if (!pl.side) addSeg(pl.A.duct, `${pl.w.id}:a`, pl.A.x, pl.B.x, r?.ya);
     else {
       const xs = sideX.get(pl.w.id)!;
-      addSeg(pl.A.duct, `${pl.w.id}:a`, pl.A.x, xs);
-      addSeg(pl.B.duct, `${pl.w.id}:b`, pl.B.x, xs);
+      addSeg(pl.A.duct, `${pl.w.id}:a`, pl.A.x, xs, r?.ya);
+      addSeg(pl.B.duct, `${pl.w.id}:b`, pl.B.x, xs, r?.yb);
     }
   }
   const laneY = new Map<string, number>();
@@ -132,15 +199,23 @@ export function routeWires(p: Project): Map<string, Route> {
     const { A, B } = pl;
     const ya = laneY.get(`${pl.w.id}:a`)!;
     let points: Pt[];
-    if (!pl.side) points = [A, { x: A.x, y: ya }, { x: B.x, y: ya }, B];
-    else {
+    let segments: Route['segments'];
+    if (!pl.side) {
+      points = [A, { x: A.x, y: ya }, { x: B.x, y: ya }, B];
+      segments = [{ kind: 'a', from: 1, duct: A.duct }];
+    } else {
       const xs = sideX.get(pl.w.id)!;
       const yb = laneY.get(`${pl.w.id}:b`)!;
       points = [A, { x: A.x, y: ya }, { x: xs, y: ya }, { x: xs, y: yb }, { x: B.x, y: yb }, B];
+      segments = [
+        { kind: 'a', from: 1, duct: A.duct },
+        { kind: 's', from: 2, side: pl.side },
+        { kind: 'b', from: 3, duct: B.duct },
+      ];
     }
     let len = 0;
     for (let i = 1; i < points.length; i++) len += Math.abs(points[i].x - points[i - 1].x) + Math.abs(points[i].y - points[i - 1].y);
-    out.set(pl.w.id, { points: points.map(({ x, y }) => ({ x, y })), lengthMm: len * MM_PER_UNIT });
+    out.set(pl.w.id, { points: points.map(({ x, y }) => ({ x, y })), lengthMm: len * MM_PER_UNIT, segments, side: pl.side });
   }
   return out;
 }

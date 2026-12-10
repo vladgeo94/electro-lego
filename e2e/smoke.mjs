@@ -86,8 +86,30 @@ assert((await page.locator('g.wire').count()) === 2, 'firul greșit se șterge c
 // fir între rânduri: N de la RCD la SPD de pe rândul 2
 const spdId = await page.locator('g[data-rail-id]').nth(1).locator('g.device').last().getAttribute('data-device-id');
 await page.locator(`[data-term="${ids[0]}:bottom:0"]`).click();
-await page.locator(`[data-term="${spdId}:top:0"]`).click();
+await page.locator(`[data-term="${spdId}:bottom:0"]`).click();
 assert((await page.locator('g.wire').count()) === 3, 'fir între rânduri, prin canalul lateral');
+// Ajustare traseu: firul dintre rânduri e selectat → mutăm segmentul vertical și îl trecem pe dreapta
+const wsel = page.locator('g.wire.selected path').nth(3);
+const before = await wsel.getAttribute('d');
+const hb = await page.locator('[data-seg="s"]').boundingBox();
+await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+await page.mouse.down();
+await page.mouse.move(hb.x + hb.width / 2 - 12, hb.y + hb.height / 2, { steps: 5 });
+await page.mouse.up();
+assert((await wsel.getAttribute('d')) !== before, 'segmentul lateral se mută cu mouse-ul');
+const ha = await page.locator('[data-seg="a"]').boundingBox();
+await page.mouse.move(ha.x + ha.width / 2, ha.y + ha.height / 2);
+await page.mouse.down();
+await page.mouse.move(ha.x + ha.width / 2, ha.y + ha.height / 2 + 15, { steps: 5 });
+await page.mouse.up();
+assert(await page.getByRole('button', { name: 'Resetează traseul (automat)' }).isVisible(), 'segmentul din canal se mută, apare „Resetează”');
+await page.getByRole('button', { name: 'Pe dreapta' }).click();
+const right = await page.locator('[data-seg="s"]').boundingBox();
+assert(right.x > hb.x + 300, 'firul trece pe marginea din dreapta');
+await page.keyboard.press('Control+z');
+assert((await page.locator('[data-seg="s"]').boundingBox()).x < hb.x + 50, 'Ctrl+Z readuce firul pe stânga');
+await page.getByRole('button', { name: 'Resetează traseul (automat)' }).click();
+assert(!(await page.getByRole('button', { name: 'Resetează traseul (automat)' }).isVisible()), 'traseul revine la automat');
 await page.keyboard.press('m');
 
 // Selectez un MCB și pun nume pentru captură

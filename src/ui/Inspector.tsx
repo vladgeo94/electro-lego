@@ -254,6 +254,41 @@ function WireForm({ project, wire, names, update, onDelete, onSectionChange }: P
           </select>
         </Field>
       </div>
+      {(route?.side || wire.route) && (
+        <div class="field">
+          <span>Traseu</span>
+          {route?.side && (
+            <div class="seg-toggle" role="group" aria-label="Marginea">
+              {([
+                [undefined, 'Automat'],
+                ['L', 'Pe stânga'],
+                ['R', 'Pe dreapta'],
+              ] as const).map(([v, label]) => (
+                <button
+                  key={label}
+                  class={(wire.route?.side ?? undefined) === v ? 'on' : ''}
+                  onClick={() =>
+                    update((p) => {
+                      const w = p.wires.find((x) => x.id === wire.id)!;
+                      const r = { ...w.route, side: v };
+                      if (!v) delete r.side;
+                      w.route = Object.keys(r).length ? r : undefined;
+                    })
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {wire.route && (
+            <button class="linklike" onClick={() => update((p) => (p.wires.find((x) => x.id === wire.id)!.route = undefined))}>
+              Resetează traseul (automat)
+            </button>
+          )}
+        </div>
+      )}
+      <p class="muted small">Trage de mânerele portocalii ale firului ca să-l muți în canal.</p>
       <p class="muted small">Lungime estimată: ~{meters.toLocaleString('ro-RO', { maximumFractionDigits: 2 })} m (cu rezervă la capete).</p>
       {wireMismatch(project, wire) && (
         <p class="note">

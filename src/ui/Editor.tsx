@@ -16,7 +16,9 @@ import {
   terminalConductor,
   uid,
 } from '../model/project';
-import type { Pt } from '../model/wiring';
+import { DUCT, SIDE, boardSize, ductTop } from '../model/layout';
+import type { WireRoute } from '../model/project';
+import { DUCT_MAX_OFF, type Pt, type Route, SIDE_MAX_OFF, SIDE_MIN_OFF, snapLane } from '../model/wiring';
 import { saveProject } from '../storage';
 import { useProjectHistory } from '../useHistory';
 import { BomView } from './BomView';
@@ -45,6 +47,8 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   const [wireStart, setWireStart] = useState<TerminalRef | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [section, setSection] = useState('2.5');
+  // Traseul unui fir cât timp e tras de mână (se salvează la eliberarea mouse-ului)
+  const [routePatch, setRoutePatch] = useState<{ wireId: string; route: WireRoute } | null>(null);
   // Se selectează fie un aparat, fie un fir
   const setSelectedId = useCallback((id: string | null) => {
     setSelectedIdRaw(id);
@@ -251,14 +255,65 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
     [update, notify, section, cancelWire, setSelectedWireId],
   );
 
-  const onBoardPointerMove = (e: PointerEvent) => {
-    if (!wireStartRef.current) return;
+  /** Coordonatele mouse-ului în unități de desen. */
+  const toBoard = (e: PointerEvent): Pt | null => {
     const svg = document.querySelector('svg[data-board]') as SVGSVGElement | null;
-    if (!svg) return;
+    if (!svg) return null;
     const r = svg.getBoundingClientRect();
     const k = svg.viewBox.baseVal.width / r.width;
-    setCursor({ x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k });
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
   };
+
+  const onBoardPointerMove = (e: PointerEvent) => {
+    if (!wireStartRef.current) return;
+    setCursor(toBoard(e));
+  };
+
+  const onSegmentDown = (e: PointerEvent, wireId: string, seg: Route['segments'][number]) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const wire = projectRef.current.wires.find((w) => w.id === wireId);
+    if (!wire) return;
+    const { innerW } = boardSize(projectRef.current.rails);
+    // Firul rămâne pe marginea pe care e acum, chiar dacă echilibrarea automată l-ar muta
+    const base: WireRoute = { ...wire.route, ...(seg.side ? { side: seg.side } : {}) };
+    let latest: WireRoute | null = null;
+    document.body.classList.add('dragging');
+    const move = (ev: PointerEvent) => {
+      const pt = toBoard(ev);
+      if (!pt) return;
+      const next = { ...base };
+      if (seg.kind === 's') {
+        const off = seg.side === 'L' ? SIDE - pt.x : pt.x - (SIDE + innerW);
+        next.x = snapLane(off, SIDE_MIN_OFF, SIDE_MAX_OFF);
+      } else {
+        const off = snapLane(pt.y - (ductTop(seg.duct!) + DUCT / 2), -DUCT_MAX_OFF, DUCT_MAX_OFF);
+        if (seg.kind === 'a') next.ya = off;
+        else next.yb = off;
+      }
+      latest = next;
+      setRoutePatch({ wireId, route: next });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      document.body.classList.remove('dragging');
+      setRoutePatch(null);
+      const r = latest;
+      if (r) update((p) => (p.wires.find((w) => w.id === wireId)!.route = r));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  // Ce se desenează: proiectul, plus traseul tras de mână în acest moment
+  const viewProject = useMemo(() => {
+    if (!routePatch) return project;
+    return { ...project, wires: project.wires.map((w) => (w.id === routePatch.wireId ? { ...w, route: routePatch.route } : w)) };
+  }, [project, routePatch]);
 
   const onBackgroundClick = useCallback(() => {
     setSelectedId(null);
@@ -405,7 +460,7 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
               </div>
             )}
             <Board
-              project={project}
+              project={viewProject}
               zoom={zoom}
               tool={tool}
               selectedId={selectedId}
@@ -418,6 +473,7 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
               onSelectWire={setSelectedWireId}
               onDevicePointerDown={onDeviceDown}
               onTerminalClick={onTerminalClick}
+              onSegmentPointerDown={onSegmentDown}
               onBackgroundClick={onBackgroundClick}
             />
           </section>

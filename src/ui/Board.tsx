@@ -3,7 +3,7 @@ import { FAMILY_BY_ID } from '../data/library';
 import { CONDUCTORS } from '../model/conductors';
 import { BODY_H, DUCT, LABEL_H, M, RAIL_H, SIDE, TOP, boardSize, ductTop, railY } from '../model/layout';
 import { type Device, type Project, type TerminalRef, sameTerminal, usedModules, wireMismatch } from '../model/project';
-import { type Pt, routeWires, terminalPos } from '../model/wiring';
+import { type Pt, type Route, routeWires, terminalPos } from '../model/wiring';
 import { DeviceSvg } from './DeviceSvg';
 
 export interface Preview {
@@ -30,6 +30,8 @@ interface Props {
   onSelectWire(id: string | null): void;
   onDevicePointerDown(e: PointerEvent, d: Device): void;
   onTerminalClick(t: TerminalRef): void;
+  /** Începe mutarea unui segment al firului selectat. */
+  onSegmentPointerDown(e: PointerEvent, wireId: string, seg: Route['segments'][number]): void;
   onBackgroundClick(): void;
 }
 
@@ -177,6 +179,52 @@ export function Board(props: Props) {
               );
             })}
           </g>
+
+          {/* Mânere pentru mutarea segmentelor firului selectat */}
+          {selectedWireId &&
+            (() => {
+              const r = routes.get(selectedWireId);
+              if (!r) return null;
+              return (
+                <g class="seg-handles">
+                  {r.segments.map((seg) => {
+                    const p1 = r.points[seg.from];
+                    const p2 = r.points[seg.from + 1];
+                    const vertical = seg.kind === 's';
+                    const mx = (p1.x + p2.x) / 2;
+                    const my = (p1.y + p2.y) / 2;
+                    return (
+                      <g
+                        key={seg.kind}
+                        class={`seg-handle ${vertical ? 'ew' : 'ns'}`}
+                        data-seg={seg.kind}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          props.onSegmentPointerDown(e as unknown as PointerEvent, selectedWireId, seg);
+                        }}
+                      >
+                        <path d={`M${p1.x},${p1.y}L${p2.x},${p2.y}`} stroke="transparent" stroke-width={12} />
+                        <rect
+                          x={mx - (vertical ? 5 : 9)}
+                          y={my - (vertical ? 9 : 5)}
+                          width={vertical ? 10 : 18}
+                          height={vertical ? 18 : 10}
+                          rx={4}
+                          fill="#fff"
+                          stroke="#d9822b"
+                          stroke-width={2}
+                        />
+                        <path
+                          d={vertical ? `M${mx - 2},${my - 4}v8M${mx + 2},${my - 4}v8` : `M${mx - 4},${my - 2}h8M${mx - 4},${my + 2}h8`}
+                          stroke="#d9822b"
+                          stroke-width={1.2}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
 
           {/* Etichetele aparatelor, peste fire (firele trec „pe sub” etichetă) */}
           <g pointer-events="none">

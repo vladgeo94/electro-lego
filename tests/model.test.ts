@@ -159,3 +159,45 @@ describe('fire', () => {
     expect(parseProject(raw).wires).toEqual([]);
   });
 });
+
+describe('trasee ajustabile', () => {
+  it('firele dintre rânduri se împart pe ambele margini', () => {
+    const p = apartmentTemplate();
+    const sides = [...routeWires(p).values()].filter((r) => r.side).map((r) => r.side);
+    const l = sides.filter((s) => s === 'L').length;
+    const r = sides.filter((s) => s === 'R').length;
+    expect(l + r).toBeGreaterThan(2);
+    expect(Math.abs(l - r)).toBeLessThanOrEqual(1);
+  });
+  it('respectă marginea și poziția alese de mână', () => {
+    const p = apartmentTemplate();
+    const w = p.wires.find((x) => routeWires(p).get(x.id)?.side)!;
+    w.route = { side: 'R', x: 18, ya: -10 };
+    const r = routeWires(p).get(w.id)!;
+    expect(r.side).toBe('R');
+    const { innerW } = boardSizeOf(p.rails);
+    expect(r.points[2].x).toBe(46 + innerW + 18);
+    expect(r.points[1].y).toBe(ductTop(terminalPos(p, w.a)!.duct) + DUCT / 2 - 10);
+  });
+  it('alte fire se feresc de un fir mutat de mână', () => {
+    const p = apartmentTemplate();
+    const same = [...routeWires(p).entries()].filter(([, r]) => r.points.length === 4);
+    const [id] = same[0];
+    const auto = routeWires(p);
+    const w = p.wires.find((x) => x.id === id)!;
+    w.route = { ya: auto.get(id)!.points[1].y - (ductTop(terminalPos(p, w.a)!.duct) + DUCT / 2) };
+    const after = routeWires(p);
+    expect(after.get(id)!.points[1].y).toBe(auto.get(id)!.points[1].y);
+  });
+  it('importul păstrează ajustările valide', () => {
+    const p = apartmentTemplate();
+    p.wires[0].route = { side: 'L', x: 13 };
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.wires[1].route = { side: 'X', ya: 'abc' };
+    const back = parseProject(raw);
+    expect(back.wires[0].route).toEqual({ side: 'L', x: 13 });
+    expect(back.wires[1].route).toBeUndefined();
+  });
+});
+
+import { boardSize as boardSizeOf } from '../src/model/layout';

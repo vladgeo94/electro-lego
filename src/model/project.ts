@@ -46,6 +46,18 @@ export interface Wire {
   conductor: Conductor;
   /** Secțiunea, în mm². */
   section: string;
+  /** Ajustări de traseu făcute de mână (lipsă = automat). */
+  route?: WireRoute;
+}
+
+export interface WireRoute {
+  /** Marginea pe care trece firul între rânduri. */
+  side?: 'L' | 'R';
+  /** Decalajul față de mijlocul canalului, la capătul A / B (unități de desen). */
+  ya?: number;
+  yb?: number;
+  /** Distanța față de marginea interioară a canalului lateral. */
+  x?: number;
 }
 
 export interface Project {
@@ -170,6 +182,7 @@ export function parseProject(raw: unknown): Project {
       b: { deviceId: w.b.deviceId, side: w.b.side, index: w.b.index },
       conductor: (['L1', 'L2', 'L3', 'N', 'PE'].includes(w.conductor) ? w.conductor : 'L1') as Conductor,
       section: String(w.section || '2.5'),
+      ...(cleanRoute(w.route) ? { route: cleanRoute(w.route) } : {}),
     }));
   const out: Project = {
     version: SCHEMA_VERSION,
@@ -186,6 +199,15 @@ export function parseProject(raw: unknown): Project {
   };
   pruneWires(out);
   return out;
+}
+
+function cleanRoute(r: unknown): WireRoute | undefined {
+  if (!r || typeof r !== 'object') return;
+  const src = r as WireRoute;
+  const out: WireRoute = {};
+  if (src.side === 'L' || src.side === 'R') out.side = src.side;
+  for (const k of ['ya', 'yb', 'x'] as const) if (Number.isFinite(src[k])) out[k] = Number(src[k]);
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Ce conductor are o bornă (după familia, polii și faza aparatului). */
