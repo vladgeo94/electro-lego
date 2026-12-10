@@ -65,6 +65,37 @@ export function Board(props: Props) {
   const routes = useMemo(() => routeWires(project), [project]);
   const startPos = wireStart ? terminalPos(project, wireStart) : undefined;
 
+  const renderWire = (w: Project['wires'][number]) => {
+    const r = routes.get(w.id);
+    if (!r) return null;
+    const c = CONDUCTORS[w.conductor];
+    const d = pathOf(r.points);
+    const sel = selectedWireId === w.id;
+    const bad = wireMismatch(project, w);
+    const ends = [r.points[0], r.points[r.points.length - 1]];
+    return (
+      <g
+        key={w.id}
+        class={`wire${sel ? ' selected' : ''}`}
+        data-wire-id={w.id}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          props.onSelectWire(w.id);
+        }}
+      >
+        <path d={d} fill="none" stroke="transparent" stroke-width={10} />
+        {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={9} stroke-linejoin="round" opacity={0.5} />}
+        <path d={d} fill="none" stroke="#fff" stroke-width={4.6} stroke-linejoin="round" opacity={0.9} />
+        <path d={d} fill="none" stroke={c.color} stroke-width={3} stroke-linejoin="round" />
+        {c.stripe && <path d={d} fill="none" stroke={c.stripe} stroke-width={3} stroke-dasharray="6 6" />}
+        {bad && <path d={d} fill="none" stroke="#e5484d" stroke-width={1.4} stroke-dasharray="3 3" />}
+        {ends.map((p, i) => (
+          <circle key={i} cx={p.x} cy={p.y} r={3.2} fill={c.color} stroke="#fff" stroke-width={1} />
+        ))}
+      </g>
+    );
+  };
+
   return (
     <div class={`board tool-${tool}`} onPointerDown={(e) => e.target === e.currentTarget && props.onBackgroundClick()}>
       <div class="enclosure" style={{ width: `${width * zoom + 4}px` }}>
@@ -92,6 +123,9 @@ export function Board(props: Props) {
             <rect x={6} y={6} width={SIDE - 12} height={height - 12} rx={3} fill="#dcd8cf" stroke="#c9c3b6" />
             <rect x={SIDE + innerW + 6} y={6} width={SIDE - 12} height={height - 12} rx={3} fill="#dcd8cf" stroke="#c9c3b6" />
           </g>
+
+          {/* Fire prin spate: desenate sub șină și sub aparate */}
+          <g class="wires behind">{project.wires.filter((w) => routes.get(w.id)?.behind).map(renderWire)}</g>
 
           {project.rails.map((rail, ri) => {
             const W = rail.modules * M;
@@ -146,35 +180,30 @@ export function Board(props: Props) {
             );
           })}
 
-          {/* Fire */}
-          <g class="wires">
+          {/* Fire prin canal */}
+          <g class="wires">{project.wires.filter((w) => !routes.get(w.id)?.behind).map(renderWire)}</g>
+
+          {/* Firele din spate se văd „prin” aparate ca linie punctată; în modul „Leagă fire” se pot selecta */}
+          <g class="behind-ghost" pointer-events={tool === 'wire' ? 'auto' : 'none'}>
             {project.wires.map((w) => {
               const r = routes.get(w.id);
-              if (!r) return null;
+              if (!r?.behind) return null;
               const c = CONDUCTORS[w.conductor];
               const d = pathOf(r.points);
               const sel = selectedWireId === w.id;
-              const bad = wireMismatch(project, w);
-              const ends = [r.points[0], r.points[r.points.length - 1]];
               return (
                 <g
                   key={w.id}
-                  class={`wire${sel ? ' selected' : ''}`}
-                  data-wire-id={w.id}
+                  class="wire-ghost"
+                  data-ghost-id={w.id}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     props.onSelectWire(w.id);
                   }}
                 >
-                  <path d={d} fill="none" stroke="transparent" stroke-width={10} />
-                  {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={9} stroke-linejoin="round" opacity={0.5} />}
-                  <path d={d} fill="none" stroke="#fff" stroke-width={4.6} stroke-linejoin="round" opacity={0.9} />
-                  <path d={d} fill="none" stroke={c.color} stroke-width={3} stroke-linejoin="round" />
-                  {c.stripe && <path d={d} fill="none" stroke={c.stripe} stroke-width={3} stroke-dasharray="6 6" />}
-                  {bad && <path d={d} fill="none" stroke="#e5484d" stroke-width={1.4} stroke-dasharray="3 3" />}
-                  {ends.map((p, i) => (
-                    <circle key={i} cx={p.x} cy={p.y} r={3.2} fill={c.color} stroke="#fff" stroke-width={1} />
-                  ))}
+                  <path d={d} fill="none" stroke="transparent" stroke-width={7} />
+                  {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={7} opacity={0.45} />}
+                  <path d={d} fill="none" stroke={c.color} stroke-width={sel ? 2.4 : 1.6} stroke-dasharray="5 4" opacity={sel ? 1 : 0.6} />
                 </g>
               );
             })}
@@ -252,6 +281,7 @@ export function Board(props: Props) {
               {project.rails.flatMap((rail) =>
                 rail.devices.flatMap((d) => {
                   const n = FAMILY_BY_ID[d.family].conductors(d.params, d.phase).length;
+                  const hitR = Math.min(8, (d.width * M) / n / 2 - 0.5);
                   return (['top', 'bottom'] as const).flatMap((side) =>
                     Array.from({ length: n }, (_, index) => {
                       const t: TerminalRef = { deviceId: d.id, side, index };
@@ -264,7 +294,7 @@ export function Board(props: Props) {
                           data-term={`${d.id}:${side}:${index}`}
                           cx={pos.x}
                           cy={pos.y}
-                          r={8}
+                          r={hitR}
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             props.onTerminalClick(t);

@@ -654,3 +654,33 @@ button.linklike {
   text-align: left;
   font-size: 12px;
 }
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hint-toggle {
+  display: inline-flex;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.hint-toggle button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.hint-toggle button.on {
+  background: var(--copper);
+  font-weight: 700;
+}
+.hint-toggle button:hover:not(.on) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.wire-ghost {
+  cursor: pointer;
+}

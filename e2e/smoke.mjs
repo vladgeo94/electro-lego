@@ -110,6 +110,29 @@ await page.keyboard.press('Control+z');
 assert((await page.locator('[data-seg="s"]').boundingBox()).x < hb.x + 50, 'Ctrl+Z readuce firul pe stânga');
 await page.getByRole('button', { name: 'Resetează traseul (automat)' }).click();
 assert(!(await page.getByRole('button', { name: 'Resetează traseul (automat)' }).isVisible()), 'traseul revine la automat');
+// Bloc de borne: legătură pe al 4-lea șurub, cu fir prin spate
+await page.keyboard.press('m');
+const allIds = () => page.locator('g.device').evaluateAll((els) => els.map((e) => e.getAttribute('data-device-id')));
+const beforeIds = await allIds();
+await page.locator('[data-family="terminal"]').click();
+await page.keyboard.press('f');
+const blockId = (await allIds()).find((x) => !beforeIds.includes(x));
+assert((await page.locator(`[data-term^="${blockId}:top:"]`).count()) === 6, 'blocul de borne are 6 borne sus');
+assert((await page.locator(`[data-term^="${blockId}:bottom:"]`).count()) === 6, '…și 6 jos');
+await page.getByRole('button', { name: 'Prin spate' }).click();
+await page.locator(`[data-term="${ids[1]}:bottom:0"]`).click();
+await page.locator(`[data-term="${blockId}:top:3"]`).click();
+const ghosts = page.locator('[data-ghost-id]');
+assert((await ghosts.count()) === 1, 'firul prin spate se vede punctat peste aparate');
+assert(await page.getByRole('button', { name: 'Prin spate (sub șină)' }).evaluate((b) => b.classList.contains('on')), 'panoul arată „Prin spate”');
+const gBefore = await ghosts.locator('path').last().getAttribute('d');
+const hbh = await page.locator('[data-seg="a"]').boundingBox();
+await page.mouse.move(hbh.x + hbh.width / 2, hbh.y + hbh.height / 2);
+await page.mouse.down();
+await page.mouse.move(hbh.x + hbh.width / 2, hbh.y + hbh.height / 2 - 20, { steps: 5 });
+await page.mouse.up();
+assert((await ghosts.locator('path').last().getAttribute('d')) !== gBefore, 'firul din spate se urcă / coboară cu mânerul');
+await page.getByRole('button', { name: 'Prin canal', exact: true }).first().click();
 await page.keyboard.press('m');
 
 // Selectez un MCB și pun nume pentru captură
@@ -122,7 +145,7 @@ await page.screenshot({ path: `${OUT}/1-tablou.png` });
 // Reîncărcare → proiectul e tot acolo
 await page.reload();
 await page.waitForSelector('g[data-rail-id]');
-assert((await page.locator('g.device').count()) === 6, 'proiectul rămâne după reîncărcare');
+assert((await page.locator('g.device').count()) === 7, 'proiectul rămâne după reîncărcare');
 
 // Lista de materiale
 await page.getByRole('button', { name: 'Listă de materiale' }).click();
@@ -139,7 +162,8 @@ await page.goto(URL);
 await page.getByRole('button', { name: /exemplu/ }).click();
 await page.waitForSelector('g[data-rail-id]');
 assert((await page.locator('g.device').count()) === 12, 'exemplu apartament încărcat');
-assert((await page.locator('g.wire').count()) === 10, 'exemplul are 10 fire');
+assert((await page.locator('g.wire').count()) === 12, 'exemplul are 12 fire');
+assert((await page.locator('[data-ghost-id]').count()) === 2, 'exemplul are 2 fire prin spate');
 await page.waitForTimeout(300);
 await page.screenshot({ path: `${OUT}/3-exemplu-apartament.png` });
 await page.goto(URL);

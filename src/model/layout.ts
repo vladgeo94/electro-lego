@@ -10,6 +10,12 @@ export const BODY_H = 150;
 /** Poziția bornelor (sus / jos) în corpul aparatului. */
 export const TERM_TOP_Y = 24;
 export const TERM_BOT_Y = BODY_H - 12;
+/** Rândurile de șuruburi ale unui bloc de borne. */
+export const BLOCK_TOP_Y = BODY_H / 2 - 11;
+export const BLOCK_BOT_Y = BODY_H / 2 + 28;
+
+/** Poziția pe orizontală a bornei `i` din `n`, într-un aparat lat de `w` unități. */
+export const terminalX = (w: number, i: number, n: number) => (w * (i + 0.5)) / n;
 
 /** Spațiu deasupra aparatelor (numere module, pieptene). */
 export const TOP = 18;

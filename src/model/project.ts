@@ -51,6 +51,8 @@ export interface Wire {
 }
 
 export interface WireRoute {
+  /** „behind” = firul trece prin spatele aparatelor, pe sub șina DIN (lipsă = prin canalul de cablu). */
+  mode?: 'behind';
   /** Marginea pe care trece firul între rânduri. */
   side?: 'L' | 'R';
   /** Decalajul față de mijlocul canalului, la capătul A / B (unități de desen). */
@@ -205,6 +207,7 @@ function cleanRoute(r: unknown): WireRoute | undefined {
   if (!r || typeof r !== 'object') return;
   const src = r as WireRoute;
   const out: WireRoute = {};
+  if (src.mode === 'behind') out.mode = 'behind';
   if (src.side === 'L' || src.side === 'R') out.side = src.side;
   for (const k of ['ya', 'yb', 'x'] as const) if (Number.isFinite(src[k])) out[k] = Number(src[k]);
   return Object.keys(out).length ? out : undefined;

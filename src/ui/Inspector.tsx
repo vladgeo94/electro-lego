@@ -24,6 +24,8 @@ interface Props {
   /** Secțiunea folosită pentru firele noi. */
   section: string;
   onSectionChange(s: string): void;
+  /** Pe unde trec firele noi (ultima alegere). */
+  onModeChange(m: 'duct' | 'behind'): void;
   names: Map<string, string>;
   update(fn: (p: Project) => void, mergeKey?: string): void;
   onDuplicate(): void;
@@ -190,7 +192,15 @@ function DeviceForm({ project, device, name, update, onDuplicate, onDelete, noti
   );
 }
 
-function WireForm({ project, wire, names, update, onDelete, onSectionChange }: Pick<Props, 'project' | 'names' | 'update' | 'onDelete' | 'onSectionChange'> & { wire: Wire }) {
+function WireForm({
+  project,
+  wire,
+  names,
+  update,
+  onDelete,
+  onSectionChange,
+  onModeChange,
+}: Pick<Props, 'project' | 'names' | 'update' | 'onDelete' | 'onSectionChange' | 'onModeChange'> & { wire: Wire }) {
   const mono = project.supply === 'mono';
   const route = useMemo(() => routeWires(project).get(wire.id), [project, wire.id]);
   const meters = route ? (route.lengthMm + WIRE_RESERVE_MM) / 1000 : 0;
@@ -210,7 +220,7 @@ function WireForm({ project, wire, names, update, onDelete, onSectionChange }: P
       <div class="insp-head" style={{ borderColor: CONDUCTORS[wire.conductor].color }}>
         <div>
           <b>Fir</b>
-          <p class="muted small">Legătura dintre două borne. Trece prin canalul de cablu.</p>
+          <p class="muted small">Legătura dintre două borne.</p>
         </div>
       </div>
       <div class="field">
@@ -254,7 +264,28 @@ function WireForm({ project, wire, names, update, onDelete, onSectionChange }: P
           </select>
         </Field>
       </div>
-      {(route?.side || wire.route) && (
+      <div class="field">
+        <span>Pe unde trece</span>
+        <div class="seg-toggle" role="group" aria-label="Pe unde trece">
+          {([
+            ['duct', 'Prin canal'],
+            ['behind', 'Prin spate (sub șină)'],
+          ] as const).map(([m, label]) => (
+            <button
+              key={m}
+              class={(wire.route?.mode ?? 'duct') === m ? 'on' : ''}
+              onClick={() => {
+                onModeChange(m);
+                // pozițiile alese de mână nu se mai potrivesc pe celălalt traseu
+                update((p) => (p.wires.find((x) => x.id === wire.id)!.route = m === 'behind' ? { mode: 'behind' } : undefined));
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {(route?.side || (wire.route && Object.keys(wire.route).some((k) => k !== 'mode'))) && (
         <div class="field">
           <span>Traseu</span>
           {route?.side && (
@@ -281,14 +312,26 @@ function WireForm({ project, wire, names, update, onDelete, onSectionChange }: P
               ))}
             </div>
           )}
-          {wire.route && (
-            <button class="linklike" onClick={() => update((p) => (p.wires.find((x) => x.id === wire.id)!.route = undefined))}>
+          {wire.route && Object.keys(wire.route).some((k) => k !== 'mode') && (
+            <button
+              class="linklike"
+              onClick={() =>
+                update((p) => {
+                  const w = p.wires.find((x) => x.id === wire.id)!;
+                  w.route = w.route?.mode ? { mode: w.route.mode } : undefined;
+                })
+              }
+            >
               Resetează traseul (automat)
             </button>
           )}
         </div>
       )}
-      <p class="muted small">Trage de mânerele portocalii ale firului ca să-l muți în canal.</p>
+      <p class="muted small">
+        {route?.behind
+          ? 'Firul trece prin spatele aparatelor; pe tablou se vede punctat. Trage de mânerul portocaliu ca să-l urci sau să-l cobori.'
+          : 'Trage de mânerele portocalii ale firului ca să-l muți în canal.'}
+      </p>
       <p class="muted small">Lungime estimată: ~{meters.toLocaleString('ro-RO', { maximumFractionDigits: 2 })} m (cu rezervă la capete).</p>
       {wireMismatch(project, wire) && (
         <p class="note">

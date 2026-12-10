@@ -8,10 +8,12 @@ import {
   SIDE,
   TERM_BOT_Y,
   TERM_TOP_Y,
+  BODY_H,
   TOP,
   boardSize,
   ductTop,
   railY,
+  terminalX,
 } from './layout';
 import type { Project, TerminalRef, Wire } from './project';
 
@@ -31,12 +33,13 @@ export function terminalPos(p: Project, t: TerminalRef): TerminalPos | undefined
   for (let ri = 0; ri < p.rails.length; ri++) {
     const d = p.rails[ri].devices.find((x) => x.id === t.deviceId);
     if (!d) continue;
-    const n = FAMILY_BY_ID[d.family].conductors(d.params, d.phase).length;
+    const f = FAMILY_BY_ID[d.family];
+    const n = f.conductors(d.params, d.phase).length;
     if (t.index < 0 || t.index >= n) return;
-    const w = d.width * M;
+    const [ty, by] = f.terminalRows ?? [TERM_TOP_Y, TERM_BOT_Y];
     return {
-      x: SIDE + d.x * M + (w * (t.index + 0.5)) / n,
-      y: railY(ri) + TOP + (t.side === 'top' ? TERM_TOP_Y : TERM_BOT_Y),
+      x: SIDE + d.x * M + terminalX(d.width * M, t.index, n),
+      y: railY(ri) + TOP + (t.side === 'top' ? ty : by),
       railIndex: ri,
       duct: t.side === 'top' ? ri : ri + 1,
     };
@@ -48,7 +51,9 @@ export interface Route {
   /** Lungimea traseului desenat, în mm. */
   lengthMm: number;
   /** Segmentele care se pot muta de mână: `from` = indicele primului punct al segmentului. */
-  segments: { kind: SegKind; from: number; duct?: number; side?: 'L' | 'R' }[];
+  segments: { kind: SegKind; from: number; duct?: number; side?: 'L' | 'R'; behind?: number }[];
+  /** Firul trece prin spatele aparatelor (pe sub șină). */
+  behind?: boolean;
   /** Marginea pe care trece firul (doar pentru firele dintre canale diferite). */
   side?: 'L' | 'R';
 }
@@ -101,6 +106,11 @@ export const SIDE_MAX_OFF = SIDE_MIN_OFF + Math.floor((SIDE - 10 - SIDE_MIN_OFF)
 
 export const snapLane = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v / LANE) * LANE));
 
+/** Cât de departe de mijlocul șinei poate trece un fir prin spate. */
+export const BEHIND_MAX_OFF = 45;
+/** Linia de mijloc a șinei DIN de pe rândul `ri`. */
+export const railMid = (ri: number) => railY(ri) + TOP + BODY_H / 2;
+
 export type SegKind = 'a' | 's' | 'b';
 
 /**
@@ -124,7 +134,42 @@ export function routeWires(p: Project): Map<string, Route> {
     extraR: number;
   }
   const plans: Plan[] = [];
+  const out = new Map<string, Route>();
+  const lengthOf = (pts: Pt[]) => {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y);
+    return len * MM_PER_UNIT;
+  };
+
+  // Firele prin spate: coboară din bornă pe sub șina rândului de plecare, merg pe orizontală, apoi urcă / coboară la bornă
+  const behindByRail: Record<number, (LaneItem & { A: TerminalPos; B: TerminalPos })[]> = {};
   for (const w of p.wires) {
+    if (w.route?.mode !== 'behind') continue;
+    const A = terminalPos(p, w.a);
+    const B = terminalPos(p, w.b);
+    if (!A || !B) continue;
+    const fx = w.route.ya;
+    (behindByRail[A.railIndex] ??= []).push({
+      key: w.id,
+      lo: Math.min(A.x, B.x),
+      hi: Math.max(A.x, B.x),
+      fixed: fx === undefined ? undefined : laneOfOffset(snapLane(fx, -BEHIND_MAX_OFF, BEHIND_MAX_OFF)),
+      A,
+      B,
+    });
+  }
+  const behindLanes = (2 * BEHIND_MAX_OFF) / LANE + 1;
+  for (const [ri, items] of Object.entries(behindByRail)) {
+    const lanes = assignLanes(items, 3);
+    for (const it of items) {
+      const y = railMid(Number(ri)) + laneOffset(lanes.get(it.key)!, behindLanes);
+      const points = [it.A, { x: it.A.x, y }, { x: it.B.x, y }, it.B].map(({ x, y }) => ({ x, y }));
+      out.set(it.key, { points, lengthMm: lengthOf(points), segments: [{ kind: 'a', from: 1, behind: Number(ri) }], behind: true });
+    }
+  }
+
+  for (const w of p.wires) {
+    if (w.route?.mode === 'behind') continue;
     const A = terminalPos(p, w.a);
     const B = terminalPos(p, w.b);
     if (!A || !B) continue;
@@ -194,7 +239,6 @@ export function routeWires(p: Project): Map<string, Route> {
   }
 
   // 3. Puncte și lungimi
-  const out = new Map<string, Route>();
   for (const pl of plans) {
     const { A, B } = pl;
     const ya = laneY.get(`${pl.w.id}:a`)!;
@@ -213,9 +257,8 @@ export function routeWires(p: Project): Map<string, Route> {
         { kind: 'b', from: 3, duct: B.duct },
       ];
     }
-    let len = 0;
-    for (let i = 1; i < points.length; i++) len += Math.abs(points[i].x - points[i - 1].x) + Math.abs(points[i].y - points[i - 1].y);
-    out.set(pl.w.id, { points: points.map(({ x, y }) => ({ x, y })), lengthMm: len * MM_PER_UNIT, segments, side: pl.side });
+    const pts = points.map(({ x, y }) => ({ x, y }));
+    out.set(pl.w.id, { points: pts, lengthMm: lengthOf(pts), segments, side: pl.side });
   }
   return out;
 }

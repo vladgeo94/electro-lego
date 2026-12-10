@@ -18,7 +18,7 @@ import {
 } from '../model/project';
 import { DUCT, SIDE, boardSize, ductTop } from '../model/layout';
 import type { WireRoute } from '../model/project';
-import { DUCT_MAX_OFF, type Pt, type Route, SIDE_MAX_OFF, SIDE_MIN_OFF, snapLane } from '../model/wiring';
+import { BEHIND_MAX_OFF, DUCT_MAX_OFF, type Pt, type Route, SIDE_MAX_OFF, SIDE_MIN_OFF, railMid, snapLane } from '../model/wiring';
 import { saveProject } from '../storage';
 import { useProjectHistory } from '../useHistory';
 import { BomView } from './BomView';
@@ -47,6 +47,8 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   const [wireStart, setWireStart] = useState<TerminalRef | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [section, setSection] = useState('2.5');
+  /** Pe unde trec firele noi: prin canal sau prin spatele aparatelor. */
+  const [newMode, setNewMode] = useState<'duct' | 'behind'>('duct');
   // Traseul unui fir cât timp e tras de mână (se salvează la eliberarea mouse-ului)
   const [routePatch, setRoutePatch] = useState<{ wireId: string; route: WireRoute } | null>(null);
   // Se selectează fie un aparat, fie un fir
@@ -247,12 +249,12 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
         return notify('Aceste borne sunt deja legate.');
       const conductor = terminalConductor(p, start) ?? 'L1';
       const id = uid();
-      update((draft) => draft.wires.push({ id, a: start, b: t, conductor, section }));
+      update((draft) => draft.wires.push({ id, a: start, b: t, conductor, section, ...(newMode === 'behind' ? { route: { mode: 'behind' as const } } : {}) }));
       setSelectedWireId(id);
       const other = terminalConductor(p, t);
       if (other && other !== conductor) notify(`Atenție: legi ${conductor} cu ${other}.`);
     },
-    [update, notify, section, cancelWire, setSelectedWireId],
+    [update, notify, section, newMode, cancelWire, setSelectedWireId],
   );
 
   /** Coordonatele mouse-ului în unități de desen. */
@@ -284,7 +286,9 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
       const pt = toBoard(ev);
       if (!pt) return;
       const next = { ...base };
-      if (seg.kind === 's') {
+      if (seg.behind !== undefined) {
+        next.ya = snapLane(pt.y - railMid(seg.behind), -BEHIND_MAX_OFF, BEHIND_MAX_OFF);
+      } else if (seg.kind === 's') {
         const off = seg.side === 'L' ? SIDE - pt.x : pt.x - (SIDE + innerW);
         next.x = snapLane(off, SIDE_MIN_OFF, SIDE_MAX_OFF);
       } else {
@@ -454,9 +458,19 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
           <section class="canvas" onWheel={onWheel as never} onPointerMove={onBoardPointerMove as never}>
             {tool === 'wire' && (
               <div class="hint">
-                {wireStart
-                  ? 'Acum dă clic pe a doua bornă. Esc anulează.'
-                  : 'Dă clic pe o bornă (punctele colorate de sus sau de jos), apoi pe a doua. Firul ia culoarea primei borne.'}
+                <span>
+                  {wireStart
+                    ? 'Acum dă clic pe a doua bornă. Esc anulează.'
+                    : 'Dă clic pe o bornă, apoi pe a doua. Firul ia culoarea primei borne.'}
+                </span>
+                <span class="hint-toggle" role="group" aria-label="Traseu fire noi">
+                  <button class={newMode === 'duct' ? 'on' : ''} onClick={() => setNewMode('duct')} title="Firul trece prin canalul de cablu">
+                    Prin canal
+                  </button>
+                  <button class={newMode === 'behind' ? 'on' : ''} onClick={() => setNewMode('behind')} title="Firul trece prin spatele aparatelor, pe sub șina DIN">
+                    Prin spate
+                  </button>
+                </span>
               </div>
             )}
             <Board
@@ -483,6 +497,7 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
             selectedWireId={selectedWireId}
             section={section}
             onSectionChange={setSection}
+            onModeChange={setNewMode}
             names={names}
             update={update}
             onDuplicate={duplicateSelected}

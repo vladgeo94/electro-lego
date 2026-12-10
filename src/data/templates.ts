@@ -46,13 +46,20 @@ export function apartmentTemplate(): Project {
 
   // Câteva fire de exemplu: generalul alimentează descărcătorul, diferențialul și rândul 2
   const [r0, r1] = p.rails.map((r) => r.devices);
-  const wire = (a: [string, Side, number], b: [string, Side, number], section: string) => {
+  const wire = (a: [string, Side, number], b: [string, Side, number], section: string, behind = false) => {
     const ta = { deviceId: a[0], side: a[1], index: a[2] };
     const tb = { deviceId: b[0], side: b[1], index: b[2] };
-    p.wires.push({ id: uid(), a: ta, b: tb, conductor: terminalConductor(p, ta) ?? 'L1', section });
+    p.wires.push({
+      id: uid(),
+      a: ta,
+      b: tb,
+      conductor: terminalConductor(p, ta) ?? 'L1',
+      section,
+      ...(behind ? { route: { mode: 'behind' as const } } : {}),
+    });
   };
   const [gen, spd, rcd] = r0;
-  const [ilum, baie, , , barN, barPE] = r1;
+  const [ilum, baie, ac, plita, barN, barPE] = r1;
   wire([gen.id, 'bottom', 0], [rcd.id, 'top', 0], '10');
   wire([gen.id, 'bottom', 1], [rcd.id, 'top', 1], '10');
   wire([gen.id, 'bottom', 0], [spd.id, 'top', 0], '6');
@@ -62,6 +69,9 @@ export function apartmentTemplate(): Project {
   wire([gen.id, 'bottom', 0], [baie.id, 'top', 0], '6');
   wire([gen.id, 'bottom', 1], [barN.id, 'top', 0], '6');
   wire([barN.id, 'bottom', 0], [ilum.id, 'top', 1], '2.5');
-  wire([barN.id, 'bottom', 0], [baie.id, 'top', 1], '2.5');
+  wire([barN.id, 'bottom', 1], [baie.id, 'top', 1], '2.5');
+  // Nulurile pentru aer condiționat și plită trec prin spatele aparatelor, pe sub șină
+  wire([barN.id, 'bottom', 2], [ac.id, 'top', 1], '2.5', true);
+  wire([barN.id, 'bottom', 3], [plita.id, 'top', 1], '2.5', true);
   return p;
 }

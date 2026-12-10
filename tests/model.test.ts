@@ -95,7 +95,7 @@ import { DUCT, ductTop } from '../src/model/layout';
 describe('fire', () => {
   it('exemplul are fire valide, fără greșeli', () => {
     const p = apartmentTemplate();
-    expect(p.wires.length).toBe(10);
+    expect(p.wires.length).toBe(12);
     expect(p.wires.filter((w) => wireMismatch(p, w))).toHaveLength(0);
   });
   it('traseele sunt în unghi drept și trec prin canale', () => {
@@ -103,6 +103,7 @@ describe('fire', () => {
     const routes = routeWires(p);
     expect(routes.size).toBe(p.wires.length);
     for (const r of routes.values()) {
+      if (r.behind) continue;
       for (let i = 1; i < r.points.length; i++) {
         const [a, b] = [r.points[i - 1], r.points[i]];
         expect(a.x === b.x || a.y === b.y).toBe(true);
@@ -117,7 +118,7 @@ describe('fire', () => {
   it('firele paralele din același canal nu se suprapun', () => {
     const p = apartmentTemplate();
     const routes = [...routeWires(p).values()];
-    const ys = routes.filter((r) => r.points.length === 4).map((r) => r.points[1].y);
+    const ys = routes.filter((r) => r.points.length === 4 && !r.behind).map((r) => r.points[1].y);
     // fire diferite pe același traseu orizontal trebuie să aibă benzi diferite
     expect(new Set(ys).size).toBeGreaterThan(1);
   });
@@ -132,7 +133,7 @@ describe('fire', () => {
     const p = apartmentTemplate();
     p.rails[0].devices.shift(); // generalul
     pruneWires(p);
-    expect(p.wires.length).toBe(3);
+    expect(p.wires.length).toBe(5);
   });
   it('marchează fază legată cu nul', () => {
     const p = apartmentTemplate();
@@ -154,7 +155,7 @@ describe('fire', () => {
     const p = apartmentTemplate();
     const raw = JSON.parse(JSON.stringify(p));
     raw.wires.push({ a: { deviceId: 'nu-exista', side: 'top', index: 0 }, b: raw.wires[0].b, conductor: 'L1' });
-    expect(parseProject(raw).wires).toHaveLength(10);
+    expect(parseProject(raw).wires).toHaveLength(12);
     delete raw.wires;
     expect(parseProject(raw).wires).toEqual([]);
   });
@@ -181,7 +182,7 @@ describe('trasee ajustabile', () => {
   });
   it('alte fire se feresc de un fir mutat de mână', () => {
     const p = apartmentTemplate();
-    const same = [...routeWires(p).entries()].filter(([, r]) => r.points.length === 4);
+    const same = [...routeWires(p).entries()].filter(([, r]) => r.points.length === 4 && !r.behind);
     const [id] = same[0];
     const auto = routeWires(p);
     const w = p.wires.find((x) => x.id === id)!;
@@ -201,3 +202,41 @@ describe('trasee ajustabile', () => {
 });
 
 import { boardSize as boardSizeOf } from '../src/model/layout';
+
+describe('fire prin spate și borne multiple', () => {
+  it('blocul de borne are câte o bornă pe fiecare șurub, sus și jos', () => {
+    const p = apartmentTemplate();
+    const bar = p.rails[1].devices.find((d) => d.family === 'terminal')!;
+    expect(FAMILY_BY_ID.terminal.conductors(bar.params, 'L1')).toHaveLength(8);
+    const a = terminalPos(p, { deviceId: bar.id, side: 'top', index: 0 })!;
+    const b = terminalPos(p, { deviceId: bar.id, side: 'top', index: 7 })!;
+    expect(b.x).toBeGreaterThan(a.x);
+    expect(terminalPos(p, { deviceId: bar.id, side: 'bottom', index: 7 })!.y).toBeGreaterThan(a.y);
+    expect(terminalPos(p, { deviceId: bar.id, side: 'top', index: 8 })).toBeUndefined();
+  });
+  it('micșorarea blocului scoate firele de pe bornele dispărute', () => {
+    const p = apartmentTemplate();
+    const bar = p.rails[1].devices.find((d) => d.family === 'terminal' && d.params.kind === 'N')!;
+    bar.params.count = '2';
+    pruneWires(p);
+    expect(p.wires.some((w) => w.a.deviceId === bar.id && w.a.index >= 2)).toBe(false);
+  });
+  it('firul prin spate trece pe sub șina rândului de plecare', () => {
+    const p = apartmentTemplate();
+    const routes = routeWires(p);
+    const behind = p.wires.filter((w) => w.route?.mode === 'behind');
+    expect(behind).toHaveLength(2);
+    const ys = behind.map((w) => routes.get(w.id)!.points[1].y);
+    for (const w of behind) {
+      const r = routes.get(w.id)!;
+      expect(r.behind).toBe(true);
+      expect(Math.abs(r.points[1].y - railMid(1))).toBeLessThanOrEqual(BEHIND_MAX_OFF);
+    }
+    expect(ys[0]).not.toBe(ys[1]); // nu se suprapun
+    // mutat de mână
+    behind[0].route = { mode: 'behind', ya: -30 };
+    expect(routeWires(p).get(behind[0].id)!.points[1].y).toBe(railMid(1) - 30);
+  });
+});
+
+import { BEHIND_MAX_OFF, railMid } from '../src/model/wiring';

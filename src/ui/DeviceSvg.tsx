@@ -1,6 +1,6 @@
 import { FAMILY_BY_ID } from '../data/library';
 import { CONDUCTORS, type Conductor } from '../model/conductors';
-import { BODY_H, M, TERM_BOT_Y, TERM_TOP_Y } from '../model/layout';
+import { BLOCK_BOT_Y, BLOCK_TOP_Y, BODY_H, M, TERM_BOT_Y, TERM_TOP_Y, terminalX } from '../model/layout';
 import type { Device } from '../model/project';
 
 export { BODY_H, M };
@@ -17,7 +17,7 @@ function Terminals({ list, w, y }: { list: Conductor[]; w: number; y: number }) 
     <g>
       {list.map((c, i) => {
         const info = CONDUCTORS[c];
-        const cx = (w * (i + 0.5)) / list.length;
+        const cx = terminalX(w, i, list.length);
         return (
           <g key={i}>
             <circle cx={cx} cy={y} r={5} fill={info.color} stroke="#fff" stroke-width={1.2} />
@@ -116,18 +116,19 @@ function Glyph({ d, w }: { d: Device; w: number }) {
         </g>
       );
     case 'terminal': {
-      const n = Math.min(Number(p.count) || 1, Math.floor(w / 6));
+      const n = Math.max(1, Number(p.count) || 1);
       const color = CONDUCTORS[(p.kind as Conductor) || 'PE'];
+      const r = Math.min(3.6, w / n / 2 - 1);
       return (
         <g>
           <rect x={3} y={cy - 22} width={w - 6} height={62} rx={2} fill={color.color} opacity={0.9} />
           {color.stripe && <rect x={3} y={cy + 3} width={w - 6} height={12} fill={color.stripe} />}
           {Array.from({ length: n }, (_, i) => {
-            const x = 3 + ((w - 6) * (i + 0.5)) / n;
+            const x = terminalX(w, i, n);
             return (
               <g key={i}>
-                <circle cx={x} cy={cy - 11} r={3.2} fill="#ddd" stroke="#555" />
-                <circle cx={x} cy={cy + 28} r={3.2} fill="#ddd" stroke="#555" />
+                <circle cx={x} cy={BLOCK_TOP_Y} r={r} fill="#e6e6e6" stroke="#333" stroke-width={0.8} />
+                <circle cx={x} cy={BLOCK_BOT_Y} r={r} fill="#e6e6e6" stroke="#333" stroke-width={0.8} />
               </g>
             );
           })}
@@ -196,12 +197,12 @@ export function DeviceSvg({ d, selected, ghost, invalid }: Props) {
       <text x={w / 2} y={11} font-size={9} text-anchor="middle" fill="#fff" font-weight={700}>
         {w >= 2 * M ? f.short : f.short.slice(0, 4)}
       </text>
-      <Terminals list={list} w={w} y={TERM_TOP_Y} />
+      {!f.terminalRows && <Terminals list={list} w={w} y={TERM_TOP_Y} />}
       <text x={w / 2} y={44} font-size={w >= 2 * M ? 12 : 10} text-anchor="middle" font-weight={700} fill="#1b2430">
         {f.rating(d.params)}
       </text>
       <Glyph d={d} w={w} />
-      <Terminals list={list} w={w} y={TERM_BOT_Y} />
+      {!f.terminalRows && <Terminals list={list} w={w} y={TERM_BOT_Y} />}
     </g>
   );
 }

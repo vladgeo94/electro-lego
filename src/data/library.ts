@@ -1,4 +1,5 @@
 import { type Conductor, type Poles, POLE_COUNT, conductorsFor } from '../model/conductors';
+import { BLOCK_BOT_Y, BLOCK_TOP_Y } from '../model/layout';
 
 export type Params = Record<string, string>;
 
@@ -56,7 +57,10 @@ export interface Family {
   defaults: Params;
   /** Lățimea implicită, în module (1 modul = 17,5 mm). */
   width(p: Params): number;
+  /** O bornă pentru fiecare conductor, sus și jos. */
   conductors(p: Params, phase: Conductor): Conductor[];
+  /** Înălțimea bornelor (sus, jos), dacă nu sunt la marginile aparatului. */
+  terminalRows?: [number, number];
   /** Text scurt scris pe aparat (ex. „C16”). */
   rating(p: Params): string;
   /** Descriere pentru lista de materiale. */
@@ -298,7 +302,9 @@ export const FAMILIES: Family[] = [
     ],
     defaults: { kind: 'PE', section: '4', count: '6' },
     width: (p) => Math.max(1, Math.ceil((Number(p.count) * 6) / 17.5)),
-    conductors: (p) => [(p.kind as Conductor) || 'PE'],
+    // Fiecare șurub e o bornă în care se poate lega un fir
+    conductors: (p) => Array.from({ length: Math.max(1, Number(p.count) || 1) }, () => (p.kind as Conductor) || 'PE'),
+    terminalRows: [BLOCK_TOP_Y, BLOCK_BOT_Y],
     rating: (p) => `${p.kind} ${p.section}`,
     describe: (p) => `Borne ${p.kind} ${p.section} mm² (${p.count} buc.)`,
   },
