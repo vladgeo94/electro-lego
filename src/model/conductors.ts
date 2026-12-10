@@ -1,0 +1,51 @@
+export type Conductor = 'L1' | 'L2' | 'L3' | 'N' | 'PE';
+
+export interface ConductorInfo {
+  id: Conductor;
+  name: string;
+  /** Culoarea principală a izolației. */
+  color: string;
+  /** A doua culoare (dungă), doar pentru PE. */
+  stripe?: string;
+}
+
+export const CONDUCTORS: Record<Conductor, ConductorInfo> = {
+  L1: { id: 'L1', name: 'Fază L1', color: '#7a4a24' }, // maro
+  L2: { id: 'L2', name: 'Fază L2', color: '#1d1d1d' }, // negru
+  L3: { id: 'L3', name: 'Fază L3', color: '#8c8c8c' }, // gri
+  N: { id: 'N', name: 'Neutru', color: '#2f6fd6' }, // albastru
+  PE: { id: 'PE', name: 'Protecție', color: '#2e9e3f', stripe: '#f2d21b' }, // verde-galben
+};
+
+export const PHASES: Conductor[] = ['L1', 'L2', 'L3'];
+
+export type Poles = '1P' | '1P+N' | '2P' | '3P' | '3P+N' | '4P';
+
+export const POLE_COUNT: Record<Poles, number> = {
+  '1P': 1,
+  '1P+N': 2,
+  '2P': 2,
+  '3P': 3,
+  '3P+N': 4,
+  '4P': 4,
+};
+
+/**
+ * Ce conductoare intră într-un aparat, în funcție de numărul de poli,
+ * faza aleasă (pentru aparatele monofazate) și tipul alimentării.
+ */
+export function conductorsFor(poles: Poles, phase: Conductor = 'L1'): Conductor[] {
+  const p = PHASES.includes(phase) ? phase : 'L1';
+  switch (poles) {
+    case '1P':
+      return [p];
+    case '1P+N':
+    case '2P':
+      return [p, 'N'];
+    case '3P':
+      return ['L1', 'L2', 'L3'];
+    case '3P+N':
+    case '4P':
+      return ['L1', 'L2', 'L3', 'N'];
+  }
+}

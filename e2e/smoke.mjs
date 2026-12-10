@@ -1,0 +1,104 @@
+// Test cap-coadă în browser: node e2e/smoke.mjs [url] [folder capturi]
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const URL = process.argv[2] || 'http://localhost:4173/';
+const OUT = process.argv[3] || 'test-results';
+const assert = (c, m) => {
+  if (!c) throw new Error('EȘEC: ' + m);
+  console.log('✓ ' + m);
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: Number(process.env.DSF || 1) });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+
+await page.goto(URL);
+await page.getByRole('button', { name: '+ Tablou nou' }).click();
+await page.waitForSelector('svg[data-rail-id]');
+assert((await page.locator('svg[data-rail-id]').count()) === 2, 'proiect nou cu 2 rânduri');
+
+// Tragere RCD pe primul rând, la început
+const rail = page.locator('svg[data-rail-id]').first();
+const rb = await rail.boundingBox();
+const lib = await page.locator('[data-family="rcd"]').boundingBox();
+await page.mouse.move(lib.x + lib.width / 2, lib.y + lib.height / 2);
+await page.mouse.down();
+await page.mouse.move(rb.x + 60, rb.y + 100, { steps: 8 });
+await page.mouse.move(rb.x + 40, rb.y + 100, { steps: 4 });
+await page.mouse.up();
+assert((await page.locator('g.device').count()) === 1, 'RCD tras pe șină');
+
+// Clic pe MCB de 4 ori → se pun în primele locuri libere
+for (let i = 0; i < 4; i++) await page.locator('[data-family="mcb"]').click();
+assert((await page.locator('g.device').count()) === 5, 'adăugare prin clic');
+
+// Editare nume circuit + cod
+await page.getByPlaceholder('ex. Prize bucătărie').fill('Iluminat');
+await page.getByPlaceholder('scris de tine').first().fill('ABC-123');
+// Schimb curentul în 10A
+await page.locator('label.field', { hasText: 'Curent nominal' }).locator('select').selectOption('10');
+
+// SPD pe rândul 2 prin tragere
+const rail2 = await page.locator('svg[data-rail-id]').nth(1).boundingBox();
+const spd = await page.locator('[data-family="spd"]').boundingBox();
+await page.mouse.move(spd.x + spd.width / 2, spd.y + spd.height / 2);
+await page.mouse.down();
+await page.mouse.move(rail2.x + 200, rail2.y + 100, { steps: 10 });
+await page.mouse.up();
+assert((await page.locator('g.device').count()) === 6, 'SPD pe rândul 2');
+
+// Mutare: tragem primul MCB de pe rândul 1 pe rândul 2
+const firstMcb = page.locator('svg[data-rail-id]').first().locator('g.device').nth(1);
+const mb = await firstMcb.boundingBox();
+await page.mouse.move(mb.x + mb.width / 2, mb.y + 60);
+await page.mouse.down();
+await page.mouse.move(rail2.x + 20, rail2.y + 100, { steps: 10 });
+await page.mouse.up();
+assert((await page.locator('svg[data-rail-id]').nth(1).locator('g.device').count()) === 2, 'mutare între rânduri');
+
+// Ștergere + anulare
+await page.locator('svg[data-rail-id]').nth(1).locator('g.device').first().click();
+await page.keyboard.press('Delete');
+assert((await page.locator('g.device').count()) === 5, 'Delete șterge');
+await page.keyboard.press('Control+z');
+assert((await page.locator('g.device').count()) === 6, 'Ctrl+Z anulează');
+
+// Selectez un MCB și pun nume pentru captură
+await page.locator('svg[data-rail-id]').first().locator('g.device').nth(1).click();
+await page.getByPlaceholder('ex. Prize bucătărie').fill('Prize camere');
+await page.waitForSelector('.save.saved');
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${OUT}/1-tablou.png` });
+
+// Reîncărcare → proiectul e tot acolo
+await page.reload();
+await page.waitForSelector('svg[data-rail-id]');
+assert((await page.locator('g.device').count()) === 6, 'proiectul rămâne după reîncărcare');
+
+// Lista de materiale
+await page.getByRole('button', { name: 'Listă de materiale' }).click();
+const txt = await page.locator('.bom table').innerText();
+assert(txt.includes('ABC-123'), 'codul apare în listă');
+assert(/Întrerupător automat 1P\+N C10 6kA/.test(txt), 'MCB modificat la 10A apare în listă');
+assert(/Descărcător supratensiune T2/.test(txt), 'SPD în listă');
+assert(/Mască pentru module libere/.test(txt), 'măști pentru module libere');
+await page.screenshot({ path: `${OUT}/2-materiale.png`, fullPage: true });
+
+// Exemplu apartament
+await page.goto(URL);
+await page.getByRole('button', { name: /exemplu/ }).click();
+await page.waitForSelector('svg[data-rail-id]');
+assert((await page.locator('g.device').count()) === 12, 'exemplu apartament încărcat');
+await page.waitForTimeout(300);
+await page.screenshot({ path: `${OUT}/3-exemplu-apartament.png` });
+await page.goto(URL);
+await page.waitForSelector('.project-card');
+assert((await page.locator('.project-card').count()) === 2, 'listă cu 2 proiecte');
+await page.screenshot({ path: `${OUT}/4-proiecte.png` });
+
+assert(errors.length === 0, 'fără erori în consolă ' + errors.join(' | '));
+await browser.close();

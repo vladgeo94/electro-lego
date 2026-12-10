@@ -1,0 +1,43 @@
+# Electro LEGO
+
+„LEGO” pentru tablouri electrice. Pui piesele pe șina DIN, iar aplicația face lista de materiale. Gratuit, fără cont, merge și fără internet. Proiectele rămân doar în browserul utilizatorului.
+
+> Aplicația ajută la proiectare, nu înlocuiește electricianul autorizat.
+
+## Etapa 1 – „Casa” (gata)
+
+- **Bibliotecă cu 14 familii:** MCB, RCD, RCBO, descărcător, separator de sarcină, separator cu fuzibil, contactor, releu, releu de timp, ceas programator, borne, lampă, priză pe șină, contor. Codul și producătorul le scrie utilizatorul.
+- **Șină DIN:** tragi piesele cu mouse-ul, ele se lipesc pe module și nu se suprapun. Zoom (Ctrl + rotiță), mai multe rânduri, bară pieptene.
+- **Culori conductoare:** L1 maro, L2 negru, L3 gri, N albastru, PE verde-galben.
+- **Listă de materiale automată**, cu export CSV pentru Excel și tipărire.
+- **Salvare automată** în browser (IndexedDB), plus export și import JSON.
+- **Scurtături:** Delete, Ctrl+Z / Ctrl+Y, Ctrl+D (duplicare), ← → (mutare), Esc.
+
+## Rulare
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # teste de logică
+npm run build && npx vite preview --port 4173 &
+npm run e2e        # test în browser (Playwright)
+```
+
+Numele aplicației stă în `src/brand.ts`.
+
+## Structură
+
+| Fișier | Ce face |
+| --- | --- |
+| `src/data/library.ts` | Cutia cu piese: familii, parametri, lățimi, descrieri |
+| `src/model/project.ts` | Proiect → rânduri de șină → aparate; locuri libere, coliziuni |
+| `src/model/bom.ts` | Lista de materiale + CSV |
+| `src/model/conductors.ts` | Culori conductoare, poli |
+| `src/storage.ts` | Salvare locală |
+| `src/ui/*` | Interfața (bibliotecă, șină, editor, listă, proiecte) |
+
+## Următoarele etape
+
+2. Schemă monofilară, verificări I7 (reguli într-un fișier separat, cu articolul), PDF pentru client.
+3. Banc de test contactoare, ghid de depanare.
+4. Versiune pentru telefon, testare cu electricieni, lansare.
