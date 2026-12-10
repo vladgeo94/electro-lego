@@ -57,3 +57,20 @@ export const SECTIONS = ['0.75', '1', '1.5', '2.5', '4', '6', '10', '16', '25', 
 
 /** Numele afișat: la alimentarea monofazată faza se numește simplu „L”. */
 export const conductorLabel = (c: Conductor, mono: boolean) => (mono && PHASES.includes(c) ? 'L' : c);
+
+/** Diametrul exterior aproximativ al conductorului flexibil H07V-K, în mm, după secțiune. */
+export const WIRE_DIAMETER_MM: Record<string, number> = {
+  '0.75': 2.4,
+  '1': 2.6,
+  '1.5': 3.0,
+  '2.5': 3.6,
+  '4': 4.2,
+  '6': 4.8,
+  '10': 6.2,
+  '16': 7.3,
+  '25': 9.0,
+  '35': 10.3,
+};
+export const wireDiameterMm = (section: string) => WIRE_DIAMETER_MM[section] ?? 3.6;
+/** Raza minimă de îndoire recomandată: aprox. 4 × diametrul exterior. */
+export const minBendRadiusMm = (section: string) => 4 * wireDiameterMm(section);

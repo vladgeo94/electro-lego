@@ -18,7 +18,8 @@ import {
 } from '../model/project';
 import { boardSize } from '../model/layout';
 import type { WireRoute } from '../model/project';
-import { type Pt, type Route, isRailBand, placeX, placeY, routeWires, terminalPos } from '../model/wiring';
+import { nearestOnPolyline } from '../model/curve';
+import { type Pt, type Route, isRailBand, keepClear, placeX, shapeFromRoute, placeY, routeWires, terminalPos, toShapePoint, wireWidth } from '../model/wiring';
 import { saveProject } from '../storage';
 import { useProjectHistory } from '../useHistory';
 import { BomView } from './BomView';
@@ -47,7 +48,6 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   const [wireStart, setWireStart] = useState<TerminalRef | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [section, setSection] = useState('2.5');
-  /** Pe unde trec firele noi: prin canal sau prin spatele aparatelor. */
   // Traseul unui fir cât timp e tras de mână (se salvează la eliberarea mouse-ului)
   const [routePatch, setRoutePatch] = useState<{ wireId: string; route: WireRoute } | null>(null);
   // Se selectează fie un aparat, fie un fir
@@ -322,6 +322,86 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
     window.addEventListener('pointercancel', up);
   };
 
+  /** Trage punctul de îndoire `index` al unei forme libere (`shape0` = forma de la început). */
+  const dragCtrl = (wireId: string, shape0: Pt[], index: number) => {
+    const p0 = projectRef.current;
+    const wire = p0.wires.find((w) => w.id === wireId);
+    if (!wire) return;
+    const rails = p0.rails.length;
+    const others = routeWires(p0);
+    others.delete(wireId);
+    const width = wireWidth(wire.section);
+    let latest: WireRoute | null = null;
+    const apply = (pt: Pt) => {
+      const shape = shape0.slice();
+      shape[index] = keepClear(others, wireId, width, pt);
+      latest = { shape: shape.map((q) => toShapePoint(q, rails)) };
+      setRoutePatch({ wireId, route: latest });
+    };
+    document.body.classList.add('dragging');
+    const move = (ev: PointerEvent) => {
+      const pt = toBoard(ev);
+      if (pt) apply(pt);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      document.body.classList.remove('dragging');
+      setRoutePatch(null);
+      const r = latest;
+      if (r) update((p) => (p.wires.find((w) => w.id === wireId)!.route = r));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  /** Apăsare pe un fir: îl selectează; dacă tragi, firul se îndoaie din locul acela (devine formă liberă). */
+  const onWireDown = (e: PointerEvent, wireId: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setSelectedWireId(wireId);
+    const start = { x: e.clientX, y: e.clientY };
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4) return;
+      cleanup();
+      const r = routeWires(projectRef.current).get(wireId);
+      const at = toBoard(e);
+      if (!r || !at) return;
+      // Punctele de pornire: cele ale formei libere sau colțurile traseului automat
+      const ctrl = shapeFromRoute(r);
+      const chain = [r.points[0], ...ctrl, r.points[r.points.length - 1]];
+      const seg = nearestOnPolyline(chain, at).seg;
+      ctrl.splice(seg, 0, at);
+      dragCtrl(wireId, ctrl, seg);
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+  };
+
+  const onCtrlDown = (e: PointerEvent, wireId: string, index: number) => {
+    if (e.button !== 0 || e.detail > 1) return;
+    e.preventDefault();
+    const r = routeWires(projectRef.current).get(wireId);
+    if (r?.ctrl) dragCtrl(wireId, r.ctrl.slice(), index);
+  };
+
+  const onCtrlDelete = (wireId: string, index: number) =>
+    update((p) => {
+      const w = p.wires.find((x) => x.id === wireId);
+      if (!w?.route?.shape) return;
+      const shape = w.route.shape.filter((_, i) => i !== index);
+      w.route = shape.length ? { shape } : undefined;
+    });
+
   // Ce se desenează: proiectul, plus traseul tras de mână în acest moment
   const viewProject = useMemo(() => {
     if (!routePatch) return project;
@@ -472,7 +552,7 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
                     ? 'Acum dă clic pe a doua bornă. Esc anulează.'
                     : 'Dă clic pe o bornă, apoi pe a doua. Firul ia culoarea primei borne.'}
                 </span>
-                <span class="muted">Trage de mânerele portocalii ca să muți firul oriunde: prin canal sau prin spatele aparatelor.</span>
+                <span class="muted">Trage de un fir ca să-l îndoi oriunde (canal sau prin spate). Dublu-clic pe un punct îl șterge.</span>
               </div>
             )}
             <Board
@@ -486,7 +566,9 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
               names={names}
               wireStart={wireStart}
               cursor={cursor}
-              onSelectWire={setSelectedWireId}
+              onWirePointerDown={onWireDown}
+              onCtrlPointerDown={onCtrlDown}
+              onCtrlDelete={onCtrlDelete}
               onDevicePointerDown={onDeviceDown}
               onTerminalClick={onTerminalClick}
               onSegmentPointerDown={onSegmentDown}

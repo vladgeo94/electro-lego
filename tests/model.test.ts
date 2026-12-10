@@ -90,7 +90,7 @@ describe('salvare', () => {
 import { apartmentTemplate } from '../src/data/templates';
 import { pruneWires, wireMismatch } from '../src/model/project';
 import { routeWires, terminalPos, wireTotals } from '../src/model/wiring';
-import { DUCT, ductTop } from '../src/model/layout';
+import { DUCT, SIDE, ductTop } from '../src/model/layout';
 
 describe('fire', () => {
   it('exemplul are fire valide, fără greșeli', () => {
@@ -177,7 +177,7 @@ describe('trasee ajustabile', () => {
     const r = routeWires(p).get(w.id)!;
     expect(r.side).toBe('R');
     const { innerW } = boardSizeOf(p.rails);
-    expect(r.points[2].x).toBe(46 + innerW + 18);
+    expect(r.points[2].x).toBe(SIDE + innerW + 18);
     expect(r.points[1].y).toBe(ductTop(terminalPos(p, w.a)!.duct) + DUCT / 2 - 10);
   });
   it('alte fire se feresc de un fir mutat de mână', () => {
@@ -258,14 +258,14 @@ describe('fire prin spate și borne multiple', () => {
   it('segmentul vertical se poate trage pe cealaltă margine sau prin spatele aparatelor', () => {
     const p = apartmentTemplate();
     const { innerW } = boardSizeOf(p.rails);
-    expect(placeX(46 + innerW + 20, innerW)).toEqual({ side: 'R', off: 20 });
-    const inside = placeX(46 + 100, innerW);
+    expect(placeX(SIDE + innerW + 20, innerW)).toEqual({ side: 'R', off: 20 });
+    const inside = placeX(SIDE + 100, innerW);
     expect(inside.side).toBe('L');
     expect(inside.off).toBe(-100);
     const w = p.wires.find((x) => routeWires(p).get(x.id)?.side)!;
     w.route = { side: inside.side, x: inside.off };
     const r = routeWires(p).get(w.id)!;
-    expect(r.points[2].x).toBe(146);
+    expect(r.points[2].x).toBe(SIDE + 100);
     expect(r.parts.some((x) => x.behind)).toBe(true);
   });
   it('fișierele vechi cu „prin spate” se citesc corect', () => {
@@ -279,3 +279,86 @@ describe('fire prin spate și borne multiple', () => {
 });
 
 import { BEHIND_MAX_OFF, placeX, placeY, railMid } from '../src/model/wiring';
+
+import { terminalRole } from '../src/model/project';
+import { filletPath } from '../src/model/curve';
+import { bendRadius, keepClear, toShapePoint, wireWidth } from '../src/model/wiring';
+
+describe('IN / OUT', () => {
+  it('aparatele de protecție au IN sus și OUT jos; alimentate de jos se inversează', () => {
+    const p = apartmentTemplate();
+    const mcb = p.rails[0].devices.find((d) => d.family === 'mcb')!;
+    expect(terminalRole(mcb, 'top')).toBe('IN');
+    expect(terminalRole(mcb, 'bottom')).toBe('OUT');
+    mcb.feedBottom = true;
+    expect(terminalRole(mcb, 'top')).toBe('OUT');
+    expect(terminalRole(mcb, 'bottom')).toBe('IN');
+    const bar = p.rails[1].devices.find((d) => d.family === 'terminal')!;
+    expect(terminalRole(bar, 'top')).toBeUndefined();
+    const back = parseProject(JSON.parse(JSON.stringify(p)));
+    expect(back.rails[0].devices.find((d) => d.id === mcb.id)!.feedBottom).toBe(true);
+  });
+});
+
+describe('fire realiste', () => {
+  it('grosimea și raza de îndoire cresc cu secțiunea', () => {
+    expect(wireWidth('10')).toBeGreaterThan(wireWidth('2.5'));
+    expect(bendRadius('2.5')).toBeCloseTo((4 * 3.6) / (17.5 / 36), 5);
+  });
+  it('arcurile respectă raza cerută când au loc și marchează îndoirile prea strânse', () => {
+    const ok = filletPath([{ x: 0, y: 0 }, { x: 0, y: 100 }, { x: 100, y: 100 }], 30, 30);
+    expect(ok.tight).toHaveLength(0);
+    // nicăieri mai aproape de colț decât permite arcul de rază 30
+    const corner = { x: 0, y: 100 };
+    const closest = Math.min(...ok.points.map((q) => Math.hypot(q.x - corner.x, q.y - corner.y)));
+    expect(closest).toBeCloseTo(30 * (Math.SQRT2 - 1), 0);
+    const bad = filletPath([{ x: 0, y: 0 }, { x: 0, y: 100 }, { x: 10, y: 100 }, { x: 10, y: 0 }], 30, 30);
+    expect(bad.tight.length).toBeGreaterThan(0);
+  });
+  it('firul îndoit de mână trece prin punctele alese și intră drept în borne', () => {
+    const p = apartmentTemplate();
+    const w = p.wires[0];
+    const auto = routeWires(p).get(w.id)!;
+    const A = auto.points[0];
+    const target = { x: A.x + 60, y: A.y + 120 };
+    w.route = { shape: [toShapePoint(target, p.rails.length)] };
+    const r = routeWires(p).get(w.id)!;
+    expect(r.free).toBe(true);
+    expect(r.segments).toHaveLength(0);
+    expect(r.ctrl![0].x).toBeCloseTo(target.x, 0);
+    expect(r.ctrl![0].y).toBeCloseTo(target.y, 0);
+    // primul bucățel e vertical: firul iese drept din bornă
+    expect(r.points[1].x).toBeCloseTo(A.x, 5);
+    expect(r.lengthMm).toBeGreaterThan(0);
+    // lista de materiale folosește lungimea curbei
+    expect(wireTotals(p).reduce((s, t) => s + t.meters, 0)).toBeGreaterThan(0);
+  });
+  it('firele groase ocupă mai mult loc în canal', () => {
+    const p = apartmentTemplate();
+    const offs = (sec: string) => {
+      for (const w of p.wires) w.section = sec;
+      const ys = [...routeWires(p).values()].filter((r) => r.via === 'duct' && !r.side).map((r) => r.points[1].y);
+      const sorted = [...new Set(ys)].sort((a, b) => a - b);
+      return Math.min(...sorted.slice(1).map((y, i) => y - sorted[i]));
+    };
+    expect(offs('10')).toBeGreaterThan(offs('1.5'));
+  });
+  it('un punct tras peste alt fir este împins alături', () => {
+    const p = apartmentTemplate();
+    const routes = routeWires(p);
+    const [id, other] = [p.wires[0].id, p.wires[5].id];
+    const o = routes.get(other)!;
+    const onIt = o.points[2];
+    const pt = keepClear(routes, id, wireWidth('2.5'), { x: onIt.x + 0.5, y: onIt.y + 0.5 });
+    expect(Math.hypot(pt.x - onIt.x, pt.y - onIt.y)).toBeGreaterThanOrEqual((wireWidth('2.5') + o.width) / 2);
+  });
+  it('forma liberă se păstrează la export / import, iar punctele invalide se ignoră', () => {
+    const p = apartmentTemplate();
+    p.wires[0].route = { shape: [{ x: 10, band: 1, off: 5 }] };
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.wires[1].route = { shape: [{ x: 'a', band: 1, off: 0 }] };
+    const back = parseProject(raw);
+    expect(back.wires[0].route).toEqual({ shape: [{ x: 10, band: 1, off: 5 }] });
+    expect(back.wires[1].route).toBeUndefined();
+  });
+});

@@ -146,7 +146,51 @@ assert((await ghosts.count()) === g0, 'firul tras înapoi în canal nu mai trece
 await page.keyboard.press('Control+z');
 assert((await ghosts.count()) === g0 + 1, 'Ctrl+Z îl readuce în spate');
 await page.keyboard.press('Escape');
+// Fire îndoite liber: apăs pe mijlocul unui fir și trag
+const midOf = (id) =>
+  page.evaluate((wid) => {
+    const path = document.querySelector(`g.wire[data-wire-id="${wid}"] path`);
+    const l = path.getTotalLength();
+    const p = path.getPointAtLength(l / 2);
+    const m = path.getScreenCTM();
+    return { x: p.x * m.a + m.e, y: p.y * m.d + m.f };
+  }, id);
+const wid = await page.locator('g.wire').first().getAttribute('data-wire-id');
+const mid = await midOf(wid);
+await page.mouse.move(mid.x, mid.y);
+await page.mouse.down();
+await page.mouse.move(mid.x + 30, mid.y - 25, { steps: 8 });
+await page.mouse.up();
+assert((await page.locator('.ctrl-handle').count()) >= 1, 'firul tras din mijloc se îndoaie (apare un punct de îndoire)');
+assert(await page.locator('.wire-shape', { hasText: 'Îndoit de mână' }).isVisible(), 'panoul arată „Îndoit de mână”');
+assert(await page.locator(`g.wire.free[data-wire-id="${wid}"]`).isVisible(), 'firul e desenat ca o curbă liberă');
+await page.waitForTimeout(200);
+await page.screenshot({ path: `${OUT}/10-fire-realiste.png` });
+const nCtrl = await page.locator('.ctrl-handle').count();
+const h0 = await page.locator('.ctrl-handle').first().boundingBox();
+await page.mouse.move(h0.x + h0.width / 2, h0.y + h0.height / 2);
+await page.mouse.down();
+await page.mouse.move(h0.x + h0.width / 2 + 20, h0.y + h0.height / 2 + 15, { steps: 5 });
+await page.mouse.up();
+const h1 = await page.locator('.ctrl-handle').first().boundingBox();
+assert(Math.abs(h1.x - h0.x) > 5, 'punctul de îndoire se mută');
+await page.locator('.ctrl-handle').first().dblclick();
+assert((await page.locator('.ctrl-handle').count()) === nCtrl - 1, 'dublu-clic șterge punctul de îndoire');
+await page.keyboard.press('Control+z');
+assert((await page.locator('.ctrl-handle').count()) === nCtrl, 'Ctrl+Z readuce punctul');
+await page.getByRole('button', { name: 'Resetează traseul (automat)' }).click();
+assert((await page.locator('.ctrl-handle').count()) === 0, 'resetarea readuce traseul automat');
+await page.keyboard.press('Escape');
+// Marcaje IN / OUT și alimentare de jos
+assert((await page.locator('[data-flow="top:IN"]').count()) > 0, 'aparatele arată IN sus');
+assert((await page.locator('[data-flow="bottom:OUT"]').count()) > 0, 'și OUT jos');
 await page.keyboard.press('m');
+const mcb = page.locator('g[data-rail-id]').first().locator('g.device').nth(1);
+await mcb.click();
+await page.getByLabel('Alimentat de jos (IN jos, OUT sus)').check();
+assert((await mcb.locator('[data-flow="top:OUT"]').count()) === 1, 'alimentat de jos: OUT sus');
+assert((await mcb.locator('[data-flow="bottom:IN"]').count()) === 1, '…și IN jos');
+await page.getByLabel('Alimentat de jos (IN jos, OUT sus)').uncheck();
 
 // Selectez un MCB și pun nume pentru captură
 await page.locator('g[data-rail-id]').first().locator('g.device').nth(1).click();

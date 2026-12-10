@@ -59,6 +59,8 @@ export interface Family {
   width(p: Params): number;
   /** O bornă pentru fiecare conductor, sus și jos. */
   conductors(p: Params, phase: Conductor): Conductor[];
+  /** Aparatul are intrare (IN) și ieșire (OUT) pentru alimentare. */
+  flow?: true;
   /** Înălțimea bornelor (sus, jos), dacă nu sunt la marginile aparatului. */
   terminalRows?: [number, number];
   /** Text scurt scris pe aparat (ex. „C16”). */
@@ -80,6 +82,7 @@ const poleWidth = (p: Params) => POLE_COUNT[poles(p)];
 export const FAMILIES: Family[] = [
   {
     id: 'mcb',
+    flow: true,
     name: 'Întrerupător automat',
     short: 'MCB',
     tag: 'Q',
@@ -101,6 +104,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'rcd',
+    flow: true,
     name: 'Întrerupător diferențial',
     short: 'RCD',
     tag: 'Q',
@@ -122,6 +126,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'rcbo',
+    flow: true,
     name: 'Întrerupător automat cu diferențial',
     short: 'RCBO',
     tag: 'Q',
@@ -165,6 +170,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'isolator',
+    flow: true,
     name: 'Separator de sarcină',
     short: 'SEP',
     tag: 'Q',
@@ -184,6 +190,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'fuse',
+    flow: true,
     name: 'Separator cu siguranță fuzibilă',
     short: 'FUZ',
     tag: 'F',
@@ -205,6 +212,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'contactor',
+    flow: true,
     name: 'Contactor modular',
     short: 'K',
     tag: 'K',
@@ -229,6 +237,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'relay',
+    flow: true,
     name: 'Releu',
     short: 'REL',
     tag: 'K',
@@ -249,6 +258,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'timer',
+    flow: true,
     name: 'Releu de timp',
     short: 'KT',
     tag: 'KT',
@@ -346,6 +356,7 @@ export const FAMILIES: Family[] = [
   },
   {
     id: 'meter',
+    flow: true,
     name: 'Contor / analizor',
     short: 'P',
     tag: 'P',

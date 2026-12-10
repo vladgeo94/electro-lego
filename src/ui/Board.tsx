@@ -2,7 +2,7 @@ import { useMemo } from 'preact/hooks';
 import { FAMILY_BY_ID } from '../data/library';
 import { CONDUCTORS } from '../model/conductors';
 import { BODY_H, DUCT, LABEL_H, M, RAIL_H, SIDE, TOP, boardSize, ductTop, railY } from '../model/layout';
-import { type Device, type Project, type TerminalRef, sameTerminal, usedModules, wireMismatch } from '../model/project';
+import { type Device, type Project, type TerminalRef, sameTerminal, terminalRole, usedModules, wireMismatch } from '../model/project';
 import { type Pt, type Route, routeWires, terminalPos } from '../model/wiring';
 import { DeviceSvg } from './DeviceSvg';
 
@@ -27,7 +27,11 @@ interface Props {
   wireStart: TerminalRef | null;
   /** Poziția mouse-ului (în unități de desen) cât timp tragi un fir. */
   cursor: Pt | null;
-  onSelectWire(id: string | null): void;
+  /** Apăsare pe un fir: îl selectează și, dacă tragi, îl îndoaie. */
+  onWirePointerDown(e: PointerEvent, wireId: string): void;
+  /** Tragerea / ștergerea unui punct de îndoire al firului selectat. */
+  onCtrlPointerDown(e: PointerEvent, wireId: string, index: number): void;
+  onCtrlDelete(wireId: string, index: number): void;
   onDevicePointerDown(e: PointerEvent, d: Device): void;
   onTerminalClick(t: TerminalRef): void;
   /** Începe mutarea unui segment al firului selectat. */
@@ -40,23 +44,29 @@ const fit = (s: string, w: number) => {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 };
 
-/** Traseu cu colțuri ușor rotunjite. */
-const pathOf = (pts: Pt[]) => {
-  let d = `M${pts[0].x},${pts[0].y}`;
-  const unit = (p: Pt, q: Pt) => {
-    const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-    return { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
+/** Traseu cu colțuri rotunjite cu raza de îndoire a firului (cât încape). */
+const pathOf = (pts: Pt[], R: number) => {
+  const p = pts.filter((q, i) => i === 0 || q.x !== pts[i - 1].x || q.y !== pts[i - 1].y);
+  if (p.length < 2) return '';
+  let d = `M${p[0].x},${p[0].y}`;
+  const unit = (a: Pt, b: Pt) => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
   };
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
-    const r = Math.min(5, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+  for (let i = 1; i < p.length - 1; i++) {
+    const [a, b, c] = [p[i - 1], p[i], p[i + 1]];
+    const before = Math.hypot(b.x - a.x, b.y - a.y) / (i - 1 === 0 ? 1 : 2);
+    const after = Math.hypot(c.x - b.x, c.y - b.y) / (i + 1 === p.length - 1 ? 1 : 2);
+    const r = Math.min(R, before, after);
     const i1 = unit(b, a);
     const i2 = unit(b, c);
     d += `L${b.x + i1.x * r},${b.y + i1.y * r}Q${b.x},${b.y} ${b.x + i2.x * r},${b.y + i2.y * r}`;
   }
-  const last = pts[pts.length - 1];
+  const last = p[p.length - 1];
   return d + `L${last.x},${last.y}`;
 };
+/** Polilinie fină (firele îndoite de mână sunt deja netede). */
+const polyPath = (pts: Pt[]) => pts.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`).join('');
 
 /** Cofretul: rânduri de șină DIN, canale de cablu, aparate și fire. */
 export function Board(props: Props) {
@@ -65,6 +75,7 @@ export function Board(props: Props) {
   const routes = useMemo(() => routeWires(project), [project]);
   const startPos = wireStart ? terminalPos(project, wireStart) : undefined;
 
+  const drawPath = (r: Route, pts: Pt[]) => (r.free ? polyPath(pts) : pathOf(pts, r.minRadius));
   const renderWire = (w: Project['wires'][number]) => {
     const r = routes.get(w.id);
     if (!r) return null;
@@ -72,37 +83,44 @@ export function Board(props: Props) {
     const sel = selectedWireId === w.id;
     const bad = wireMismatch(project, w);
     const ends = [r.points[0], r.points[r.points.length - 1]];
+    const W = r.width;
     return (
       <g
         key={w.id}
-        class={`wire${sel ? ' selected' : ''}`}
+        class={`wire${sel ? ' selected' : ''}${r.free ? ' free' : ''}`}
         data-wire-id={w.id}
         onPointerDown={(e) => {
           e.stopPropagation();
-          props.onSelectWire(w.id);
+          props.onWirePointerDown(e as unknown as PointerEvent, w.id);
         }}
       >
         {r.parts
           .filter((pt) => !pt.behind)
           .map((pt, i) => {
-            const d = pathOf(pt.points);
+            const d = drawPath(r, pt.points);
             return (
               <g key={i}>
-                <path d={d} fill="none" stroke="transparent" stroke-width={10} />
-                {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={9} stroke-linejoin="round" opacity={0.5} />}
-                <path d={d} fill="none" stroke="#fff" stroke-width={4.6} stroke-linejoin="round" opacity={0.9} />
-                <path d={d} fill="none" stroke={c.color} stroke-width={3} stroke-linejoin="round" />
-                {c.stripe && <path d={d} fill="none" stroke={c.stripe} stroke-width={3} stroke-dasharray="6 6" />}
+                <path d={d} fill="none" stroke="transparent" stroke-width={Math.max(10, W + 4)} />
+                <path d={d} fill="none" stroke="#000" stroke-width={W + 2.5} stroke-linejoin="round" stroke-linecap="round" opacity={0.18} transform="translate(0.8,1.4)" />
+                {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={W + 7} stroke-linejoin="round" stroke-linecap="round" opacity={0.5} />}
+                <path d={d} fill="none" stroke="#fff" stroke-width={W + 1.6} stroke-linejoin="round" stroke-linecap="round" opacity={0.9} />
+                <path d={d} fill="none" stroke={c.color} stroke-width={W} stroke-linejoin="round" stroke-linecap="round" />
+                {c.stripe && <path d={d} fill="none" stroke={c.stripe} stroke-width={W} stroke-dasharray={`${W * 1.6} ${W * 1.6}`} />}
                 {bad && <path d={d} fill="none" stroke="#e5484d" stroke-width={1.4} stroke-dasharray="3 3" />}
               </g>
             );
           })}
         {ends.map((p, i) => (
-          <circle key={i} cx={p.x} cy={p.y} r={3.2} fill={c.color} stroke="#fff" stroke-width={1} />
+          <circle key={i} cx={p.x} cy={p.y} r={Math.max(3.2, W / 2 + 0.8)} fill={c.color} stroke="#fff" stroke-width={1} />
         ))}
       </g>
     );
   };
+  // Firele îndoite de mână trec peste cele automate; firul selectat e deasupra tuturor
+  const wireOrder = [...project.wires].sort((x, y) => {
+    const rank = (w: Project['wires'][number]) => (w.id === selectedWireId ? 2 : routes.get(w.id)?.free ? 1 : 0);
+    return rank(x) - rank(y);
+  });
   /** Bucățile din spate, desenate sub șină și sub aparate. */
   const renderBehind = (w: Project['wires'][number]) => {
     const r = routes.get(w.id);
@@ -112,7 +130,7 @@ export function Board(props: Props) {
     return (
       <g key={w.id}>
         {parts.map((pt, i) => (
-          <path key={i} d={pathOf(pt.points)} fill="none" stroke={c.color} stroke-width={3} stroke-linejoin="round" />
+          <path key={i} d={drawPath(r!, pt.points)} fill="none" stroke={c.color} stroke-width={r!.width} stroke-linejoin="round" stroke-linecap="round" />
         ))}
       </g>
     );
@@ -203,15 +221,16 @@ export function Board(props: Props) {
           })}
 
           {/* Firele, partea din față */}
-          <g class="wires">{project.wires.map(renderWire)}</g>
+          <g class="wires">{wireOrder.map(renderWire)}</g>
 
           {/* Firele din spate se văd „prin” aparate ca linie punctată; în modul „Leagă fire” se pot selecta */}
           <g class="behind-ghost" pointer-events={tool === 'wire' ? 'auto' : 'none'}>
             {project.wires.map((w) => {
-              const parts = routes.get(w.id)?.parts.filter((pt) => pt.behind) ?? [];
-              if (!parts.length) return null;
+              const r = routes.get(w.id);
+              const parts = r?.parts.filter((pt) => pt.behind) ?? [];
+              if (!r || !parts.length) return null;
               const c = CONDUCTORS[w.conductor];
-              const d = parts.map((pt) => pathOf(pt.points)).join('');
+              const d = parts.map((pt) => drawPath(r, pt.points)).join('');
               const sel = selectedWireId === w.id;
               return (
                 <g
@@ -220,12 +239,19 @@ export function Board(props: Props) {
                   data-ghost-id={w.id}
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    props.onSelectWire(w.id);
+                    props.onWirePointerDown(e as unknown as PointerEvent, w.id);
                   }}
                 >
-                  <path d={d} fill="none" stroke="transparent" stroke-width={7} />
-                  {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={7} opacity={0.45} />}
-                  <path d={d} fill="none" stroke={c.color} stroke-width={sel ? 2.4 : 1.6} stroke-dasharray="5 4" opacity={sel ? 1 : 0.6} />
+                  <path d={d} fill="none" stroke="transparent" stroke-width={Math.max(7, r.width)} />
+                  {sel && <path d={d} fill="none" stroke="#d9822b" stroke-width={r.width + 5} opacity={0.45} />}
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={c.color}
+                    stroke-width={Math.max(1.6, r.width * (sel ? 0.55 : 0.4))}
+                    stroke-dasharray="5 4"
+                    opacity={sel ? 1 : 0.6}
+                  />
                 </g>
               );
             })}
@@ -277,6 +303,50 @@ export function Board(props: Props) {
               );
             })()}
 
+          {/* Firul selectat: punctele de îndoire și locurile cu probleme */}
+          {selectedWireId &&
+            (() => {
+              const r = routes.get(selectedWireId);
+              if (!r) return null;
+              return (
+                <g class="wire-marks">
+                  {r.tight.map((q, i) => (
+                    <circle key={`t${i}`} class="mark-tight" cx={q.x} cy={q.y} r={r.width / 2 + 4} fill="none" stroke="#e5484d" stroke-width={1.6}>
+                      <title>Îndoire prea strânsă</title>
+                    </circle>
+                  ))}
+                  {r.overlap.map((q, i) => (
+                    <circle key={`o${i}`} class="mark-overlap" cx={q.x} cy={q.y} r={r.width / 2 + 6} fill="#e5484d" fill-opacity={0.15} stroke="#e5484d" stroke-dasharray="3 2">
+                      <title>Firul stă peste alt fir</title>
+                    </circle>
+                  ))}
+                  {r.ctrl?.map((q, i) => (
+                    <circle
+                      key={`c${i}`}
+                      class="ctrl-handle"
+                      data-ctrl={i}
+                      cx={q.x}
+                      cy={q.y}
+                      r={5.5}
+                      fill="#fff"
+                      stroke="#d9822b"
+                      stroke-width={2.2}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        props.onCtrlPointerDown(e as unknown as PointerEvent, selectedWireId, i);
+                      }}
+                      onDblClick={(e) => {
+                        e.stopPropagation();
+                        props.onCtrlDelete(selectedWireId, i);
+                      }}
+                    >
+                      <title>Trage ca să îndoi firul · dublu-clic îl șterge</title>
+                    </circle>
+                  ))}
+                </g>
+              );
+            })()}
+
           {/* Etichetele aparatelor, peste fire (firele trec „pe sub” etichetă) */}
           <g pointer-events="none">
             {project.rails.map((rail, ri) =>
@@ -321,7 +391,9 @@ export function Board(props: Props) {
                             e.stopPropagation();
                             props.onTerminalClick(t);
                           }}
-                        />
+                        >
+                          <title>{`${names.get(d.id) ?? ''} · ${side === 'top' ? 'sus' : 'jos'}${terminalRole(d, side) ? ` · ${terminalRole(d, side)}` : ''}`}</title>
+                        </circle>
                       );
                     }),
                   );

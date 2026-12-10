@@ -1,6 +1,6 @@
 import { FAMILY_BY_ID } from '../data/library';
 import { useMemo } from 'preact/hooks';
-import { CONDUCTORS, type Conductor, PHASES, SECTIONS, conductorLabel } from '../model/conductors';
+import { CONDUCTORS, type Conductor, PHASES, SECTIONS, conductorLabel, minBendRadiusMm, wireDiameterMm } from '../model/conductors';
 import {
   type Device,
   type Project,
@@ -12,10 +12,13 @@ import {
   nearestFreeSlot,
   newRail,
   terminalConductor,
+  terminalRole,
   usedModules,
   wireMismatch,
 } from '../model/project';
 import { type Via, WIRE_RESERVE_MM, routeWires } from '../model/wiring';
+
+const fmt = (n: number) => n.toLocaleString('ro-RO', { maximumFractionDigits: 1 });
 
 const VIA_LABEL: Record<Via, string> = {
   duct: 'Prin canalul de cablu',
@@ -156,6 +159,19 @@ function DeviceForm({ project, device, name, update, onDuplicate, onDelete, noti
           />
         </Field>
       </div>
+      {f.flow && (
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={!!device.feedBottom}
+            onChange={(e) => {
+              const v = e.currentTarget.checked;
+              change((d) => (v ? (d.feedBottom = true) : delete d.feedBottom));
+            }}
+          />
+          Alimentat de jos (IN jos, OUT sus)
+        </label>
+      )}
 
       <div class="grid2">
         <Field label="Cod produs">
@@ -208,11 +224,16 @@ function WireForm({
   const mono = project.supply === 'mono';
   const route = useMemo(() => routeWires(project).get(wire.id), [project, wire.id]);
   const meters = route ? (route.lengthMm + WIRE_RESERVE_MM) / 1000 : 0;
+  const role = (t: TerminalRef) => {
+    const hit = findDevice(project, t.deviceId);
+    return hit ? terminalRole(hit.device, t.side) : undefined;
+  };
   const end = (t: TerminalRef) => {
     const c = terminalConductor(project, t);
     return (
       <span class="wire-end">
-        <b>{names.get(t.deviceId)}</b> · {t.side === 'top' ? 'sus' : 'jos'} · {c && <ConductorChip c={c} mono={mono} />}
+        <b>{names.get(t.deviceId)}</b> · {t.side === 'top' ? 'sus' : 'jos'}
+        {role(t) && <b class={`flow-tag flow-${role(t)!.toLowerCase()}`}>{role(t)}</b>} · {c && <ConductorChip c={c} mono={mono} />}
       </span>
     );
   };
@@ -274,6 +295,15 @@ function WireForm({
           <span class={`via via-${route.via}`}>{VIA_LABEL[route.via]}</span>
         </div>
       )}
+      {route && (
+        <div class="field">
+          <span>Formă</span>
+          <span class="wire-shape">
+            {route.free ? `Îndoit de mână (${route.ctrl!.length} ${route.ctrl!.length === 1 ? 'punct' : 'puncte'})` : 'Traseu automat'} · Ø ~
+            {fmt(wireDiameterMm(wire.section))} mm · rază min. ~{fmt(minBendRadiusMm(wire.section))} mm
+          </span>
+        </div>
+      )}
       {(route?.side || wire.route) && (
         <div class="field">
           <span>Traseu</span>
@@ -309,9 +339,17 @@ function WireForm({
         </div>
       )}
       <p class="muted small">
-        Trage de mânerele portocalii ca să muți firul oriunde: în canal, pe cealaltă margine sau prin spatele aparatelor
-        (acolo se vede punctat).
+        Trage de fir ca să-l îndoi oriunde: în canal, pe margini sau prin spatele aparatelor (acolo se vede punctat). Tragi de
+        punctele albe ca să le muți; dublu-clic pe un punct îl șterge.
       </p>
+      {route && route.tight.length > 0 && (
+        <p class="note">
+          Îndoire prea strânsă în {route.tight.length} {route.tight.length === 1 ? 'loc' : 'locuri'} (cercuri roșii): raza minimă e ~
+          {fmt(minBendRadiusMm(wire.section))} mm (4 × diametrul).
+        </p>
+      )}
+      {route && route.overlap.length > 0 && <p class="note">Firul stă peste alt fir. Mută-l puțin ca să stea alături.</p>}
+      {route?.overflow && <p class="note">Canalul e plin în acest loc: firul nu mai are loc lângă celelalte și se desenează peste ele.</p>}
       <p class="muted small">Lungime estimată: ~{meters.toLocaleString('ro-RO', { maximumFractionDigits: 2 })} m (cu rezervă la capete).</p>
       {wireMismatch(project, wire) && (
         <p class="note">
@@ -415,10 +453,15 @@ function ProjectForm({ project, update, notify }: Pick<Props, 'project' | 'updat
       <h3>Fire</h3>
       {(() => {
         const bad = project.wires.filter((w) => wireMismatch(project, w)).length;
+        const routes = [...routeWires(project).values()];
+        const tight = routes.filter((r) => r.tight.length).length;
+        const over = routes.filter((r) => r.overlap.length || r.overflow).length;
         return (
           <p class="small">
             {project.wires.length} {project.wires.length === 1 ? 'fir' : 'fire'}
             {bad > 0 && <span class="warn-text"> · {bad} cu legături greșite (linie roșie punctată)</span>}
+            {tight > 0 && <span class="warn-text"> · {tight} cu îndoiri prea strânse</span>}
+            {over > 0 && <span class="warn-text"> · {over} stau peste alte fire</span>}
             {project.wires.length === 0 && <span class="muted"> · apasă „Leagă fire” (tasta F) ca să tragi fire.</span>}
           </p>
         );

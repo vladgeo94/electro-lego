@@ -674,3 +674,23 @@ button.linklike {
 .hint .muted {
   color: #c9d3e0;
 }
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin: 4px 0 10px;
+}
+.flow-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 3px;
+  color: #fff;
+}
+.flow-tag.flow-in {
+  background: #1a7f37;
+}
+.flow-tag.flow-out {
+  background: #bc4c00;
+}

@@ -1,7 +1,7 @@
 import { FAMILY_BY_ID, type FamilyId, type Params } from '../data/library';
 import type { Conductor } from './conductors';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const RAIL_SIZES = [12, 13, 18, 24, 36] as const;
 
 export interface Device {
@@ -19,6 +19,8 @@ export interface Device {
   /** Codul de produs, scris de utilizator. */
   code: string;
   manufacturer: string;
+  /** Alimentat de jos: IN jos, OUT sus (implicit IN sus, OUT jos). */
+  feedBottom?: boolean;
 }
 
 export interface Rail {
@@ -64,6 +66,15 @@ export interface WireRoute {
   yb?: number;
   /** Distanța în afară față de marginea tabloului; ≤ 0 = segmentul vertical trece prin spatele aparatelor. */
   x?: number;
+  /** Fir îndoit de mână: punctele prin care trece curba (lipsă = traseu automat). */
+  shape?: ShapePoint[];
+}
+
+/** Un punct al unui fir îndoit de mână: x față de marginea stângă a zonei cu aparate, y ca bandă + decalaj. */
+export interface ShapePoint {
+  x: number;
+  band: number;
+  off: number;
 }
 
 export interface Project {
@@ -168,6 +179,7 @@ export function parseProject(raw: unknown): Project {
       label: String(d.label ?? ''),
       code: String(d.code ?? ''),
       manufacturer: String(d.manufacturer ?? ''),
+      ...(d.feedBottom === true ? { feedBottom: true } : {}),
     }));
     return {
       id: String(r.id || uid()),
@@ -216,9 +228,22 @@ function cleanRoute(r: unknown, railA: number): WireRoute | undefined {
   if (src.side === 'L' || src.side === 'R') out.side = src.side;
   for (const k of ['ba', 'bb'] as const) if (Number.isInteger(src[k]) && src[k]! >= 0) out[k] = src[k];
   for (const k of ['ya', 'yb', 'x'] as const) if (Number.isFinite(src[k])) out[k] = Number(src[k]);
+  if (Array.isArray(src.shape)) {
+    const shape = src.shape
+      .filter((q) => q && Number.isFinite(q.x) && Number.isInteger(q.band) && q.band >= 0 && Number.isFinite(q.off))
+      .slice(0, 60)
+      .map((q) => ({ x: Number(q.x), band: q.band, off: Number(q.off) }));
+    if (shape.length) out.shape = shape;
+  }
   // Fișiere vechi: „prin spate” = pe sub șina rândului de plecare
   if (src.mode === 'behind' && out.ba === undefined && railA >= 0) out.ba = 2 * railA + 1;
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Borna e intrare (IN) sau ieșire (OUT) de alimentare? (doar pentru aparatele cu sens) */
+export function terminalRole(d: Device, side: Side): 'IN' | 'OUT' | undefined {
+  if (!FAMILY_BY_ID[d.family].flow) return;
+  return (side === 'top') !== !!d.feedBottom ? 'IN' : 'OUT';
 }
 
 /** Ce conductor are o bornă (după familia, polii și faza aparatului). */

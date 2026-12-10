@@ -1,7 +1,7 @@
 import { FAMILY_BY_ID } from '../data/library';
 import { CONDUCTORS, type Conductor } from '../model/conductors';
 import { BLOCK_BOT_Y, BLOCK_TOP_Y, BODY_H, M, TERM_BOT_Y, TERM_TOP_Y, terminalX } from '../model/layout';
-import type { Device } from '../model/project';
+import { type Device, terminalRole } from '../model/project';
 
 export { BODY_H, M };
 
@@ -198,7 +198,25 @@ export function DeviceSvg({ d, selected, ghost, invalid }: Props) {
         {w >= 2 * M ? f.short : f.short.slice(0, 4)}
       </text>
       {!f.terminalRows && <Terminals list={list} w={w} y={TERM_TOP_Y} />}
-      <text x={w / 2} y={44} font-size={w >= 2 * M ? 12 : 10} text-anchor="middle" font-weight={700} fill="#1b2430">
+      {f.flow && (['top', 'bottom'] as const).map((side) => {
+        const role = terminalRole(d, side)!;
+        return (
+          <text
+            key={side}
+            class={`flow-mark flow-${role.toLowerCase()}`}
+            data-flow={`${side}:${role}`}
+            x={w / 2}
+            y={side === 'top' ? TERM_TOP_Y + 13 : TERM_BOT_Y - 8}
+            font-size={7}
+            font-weight={800}
+            text-anchor="middle"
+            fill={role === 'IN' ? '#1a7f37' : '#bc4c00'}
+          >
+            {`${d.feedBottom ? '▲' : '▼'} ${role}`}
+          </text>
+        );
+      })}
+      <text x={w / 2} y={f.flow ? 50 : 44} font-size={w >= 2 * M ? 12 : 10} text-anchor="middle" font-weight={700} fill="#1b2430">
         {f.rating(d.params)}
       </text>
       <Glyph d={d} w={w} />

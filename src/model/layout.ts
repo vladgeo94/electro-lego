@@ -26,9 +26,9 @@ export const RAIL_H = TOP + BODY_H + LABEL_H;
 /** Rândul de titlu deasupra fiecărei șine. */
 export const CAPTION_H = 18;
 /** Canalul de cablu orizontal dintre rânduri. */
-export const DUCT = 54;
+export const DUCT = 82;
 /** Canalele verticale de pe margini (stânga / dreapta). */
-export const SIDE = 46;
+export const SIDE = 82;
 /** Distanța dintre firele paralele dintr-un canal. */
 export const LANE = 5;
 
