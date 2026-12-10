@@ -119,20 +119,33 @@ await page.keyboard.press('f');
 const blockId = (await allIds()).find((x) => !beforeIds.includes(x));
 assert((await page.locator(`[data-term^="${blockId}:top:"]`).count()) === 6, 'blocul de borne are 6 borne sus');
 assert((await page.locator(`[data-term^="${blockId}:bottom:"]`).count()) === 6, '…și 6 jos');
-await page.getByRole('button', { name: 'Prin spate' }).click();
 await page.locator(`[data-term="${ids[1]}:bottom:0"]`).click();
 await page.locator(`[data-term="${blockId}:top:3"]`).click();
 const ghosts = page.locator('[data-ghost-id]');
-assert((await ghosts.count()) === 1, 'firul prin spate se vede punctat peste aparate');
-assert(await page.getByRole('button', { name: 'Prin spate (sub șină)' }).evaluate((b) => b.classList.contains('on')), 'panoul arată „Prin spate”');
-const gBefore = await ghosts.locator('path').last().getAttribute('d');
+const g0 = await ghosts.count();
+assert(await page.locator('.via', { hasText: 'Prin canalul de cablu' }).isVisible(), 'panoul arată pe unde trece: prin canal');
+assert((await page.getByRole('button', { name: 'Prin spate' }).count()) === 0, 'nu mai există setarea „Pe unde trece”');
+// trag segmentul orizontal în spatele aparatelor de pe rândul 1
+const dev0 = await page.locator('g[data-rail-id]').first().locator('g.device').first().boundingBox();
 const hbh = await page.locator('[data-seg="a"]').boundingBox();
 await page.mouse.move(hbh.x + hbh.width / 2, hbh.y + hbh.height / 2);
 await page.mouse.down();
-await page.mouse.move(hbh.x + hbh.width / 2, hbh.y + hbh.height / 2 - 20, { steps: 5 });
+await page.mouse.move(hbh.x + hbh.width / 2, dev0.y + dev0.height / 2 + 6, { steps: 8 });
 await page.mouse.up();
-assert((await ghosts.locator('path').last().getAttribute('d')) !== gBefore, 'firul din spate se urcă / coboară cu mânerul');
-await page.getByRole('button', { name: 'Prin canal', exact: true }).first().click();
+assert((await ghosts.count()) === g0 + 1, 'firul tras în spate se vede punctat peste aparate');
+assert(!(await page.locator('.via', { hasText: 'Prin canalul de cablu' }).isVisible()), 'panoul arată că trece prin spate');
+await page.waitForTimeout(200);
+await page.screenshot({ path: `${OUT}/9-fir-tras-liber.png` });
+// și înapoi în canal
+const hb2 = await page.locator('[data-seg="a"]').boundingBox();
+await page.mouse.move(hb2.x + hb2.width / 2, hb2.y + hb2.height / 2);
+await page.mouse.down();
+await page.mouse.move(hb2.x + hb2.width / 2, hbh.y + hbh.height / 2, { steps: 8 });
+await page.mouse.up();
+assert((await ghosts.count()) === g0, 'firul tras înapoi în canal nu mai trece prin spate');
+await page.keyboard.press('Control+z');
+assert((await ghosts.count()) === g0 + 1, 'Ctrl+Z îl readuce în spate');
+await page.keyboard.press('Escape');
 await page.keyboard.press('m');
 
 // Selectez un MCB și pun nume pentru captură

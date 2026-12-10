@@ -55,7 +55,8 @@ export function apartmentTemplate(): Project {
       b: tb,
       conductor: terminalConductor(p, ta) ?? 'L1',
       section,
-      ...(behind ? { route: { mode: 'behind' as const } } : {}),
+      // banda 3 = spatele rândului 2
+      ...(behind ? { route: { ba: 3 } } : {}),
     });
   };
   const [gen, spd, rcd] = r0;

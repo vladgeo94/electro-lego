@@ -103,7 +103,7 @@ describe('fire', () => {
     const routes = routeWires(p);
     expect(routes.size).toBe(p.wires.length);
     for (const r of routes.values()) {
-      if (r.behind) continue;
+      if (r.via !== 'duct') continue;
       for (let i = 1; i < r.points.length; i++) {
         const [a, b] = [r.points[i - 1], r.points[i]];
         expect(a.x === b.x || a.y === b.y).toBe(true);
@@ -118,7 +118,7 @@ describe('fire', () => {
   it('firele paralele din același canal nu se suprapun', () => {
     const p = apartmentTemplate();
     const routes = [...routeWires(p).values()];
-    const ys = routes.filter((r) => r.points.length === 4 && !r.behind).map((r) => r.points[1].y);
+    const ys = routes.filter((r) => r.points.length === 4 && r.via === 'duct').map((r) => r.points[1].y);
     // fire diferite pe același traseu orizontal trebuie să aibă benzi diferite
     expect(new Set(ys).size).toBeGreaterThan(1);
   });
@@ -182,7 +182,7 @@ describe('trasee ajustabile', () => {
   });
   it('alte fire se feresc de un fir mutat de mână', () => {
     const p = apartmentTemplate();
-    const same = [...routeWires(p).entries()].filter(([, r]) => r.points.length === 4 && !r.behind);
+    const same = [...routeWires(p).entries()].filter(([, r]) => r.points.length === 4 && r.via === 'duct');
     const [id] = same[0];
     const auto = routeWires(p);
     const w = p.wires.find((x) => x.id === id)!;
@@ -221,22 +221,61 @@ describe('fire prin spate și borne multiple', () => {
     pruneWires(p);
     expect(p.wires.some((w) => w.a.deviceId === bar.id && w.a.index >= 2)).toBe(false);
   });
-  it('firul prin spate trece pe sub șina rândului de plecare', () => {
+  it('firul prin spate trece pe sub șina rândului 2', () => {
     const p = apartmentTemplate();
     const routes = routeWires(p);
-    const behind = p.wires.filter((w) => w.route?.mode === 'behind');
+    const behind = p.wires.filter((w) => w.route?.ba === 3);
     expect(behind).toHaveLength(2);
     const ys = behind.map((w) => routes.get(w.id)!.points[1].y);
     for (const w of behind) {
       const r = routes.get(w.id)!;
-      expect(r.behind).toBe(true);
+      expect(r.via).toBe('behind');
+      expect(r.parts.some((x) => x.behind)).toBe(true);
       expect(Math.abs(r.points[1].y - railMid(1))).toBeLessThanOrEqual(BEHIND_MAX_OFF);
     }
     expect(ys[0]).not.toBe(ys[1]); // nu se suprapun
-    // mutat de mână
-    behind[0].route = { mode: 'behind', ya: -30 };
+    behind[0].route = { ba: 3, ya: -30 };
     expect(routeWires(p).get(behind[0].id)!.points[1].y).toBe(railMid(1) - 30);
+  });
+  it('un segment tras de mână merge oriunde: din canal în spate și înapoi', () => {
+    const p = apartmentTemplate();
+    const w = p.wires.find((x) => routeWires(p).get(x.id)!.via === 'duct' && !routeWires(p).get(x.id)!.side)!;
+    // tras în spatele rândului 1
+    const at = placeY(railMid(0) + 12, p.rails.length);
+    expect(at).toEqual({ band: 1, off: 10 });
+    w.route = { ba: at.band, ya: at.off };
+    let r = routeWires(p).get(w.id)!;
+    expect(r.points[1].y).toBe(railMid(0) + 10);
+    expect(r.via).not.toBe('duct');
+    expect(r.parts.some((x) => x.behind)).toBe(true);
+    // înapoi în canalul de jos
+    const back = placeY(ductTop(2) + DUCT / 2, p.rails.length);
+    expect(back.band).toBe(4);
+    w.route = { ba: back.band, ya: back.off };
+    r = routeWires(p).get(w.id)!;
+    expect(r.points[1].y).toBe(ductTop(2) + DUCT / 2);
+  });
+  it('segmentul vertical se poate trage pe cealaltă margine sau prin spatele aparatelor', () => {
+    const p = apartmentTemplate();
+    const { innerW } = boardSizeOf(p.rails);
+    expect(placeX(46 + innerW + 20, innerW)).toEqual({ side: 'R', off: 20 });
+    const inside = placeX(46 + 100, innerW);
+    expect(inside.side).toBe('L');
+    expect(inside.off).toBe(-100);
+    const w = p.wires.find((x) => routeWires(p).get(x.id)?.side)!;
+    w.route = { side: inside.side, x: inside.off };
+    const r = routeWires(p).get(w.id)!;
+    expect(r.points[2].x).toBe(146);
+    expect(r.parts.some((x) => x.behind)).toBe(true);
+  });
+  it('fișierele vechi cu „prin spate” se citesc corect', () => {
+    const p = apartmentTemplate();
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.version = 2;
+    for (const w of raw.wires) if (w.route?.ba === 3) w.route = { mode: 'behind', ya: 5 };
+    const back = parseProject(raw);
+    expect(back.wires.filter((w) => w.route?.ba === 3 && w.route.ya === 5)).toHaveLength(2);
   });
 });
 
-import { BEHIND_MAX_OFF, railMid } from '../src/model/wiring';
+import { BEHIND_MAX_OFF, placeX, placeY, railMid } from '../src/model/wiring';

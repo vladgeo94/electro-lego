@@ -1,7 +1,7 @@
 import { FAMILY_BY_ID, type FamilyId, type Params } from '../data/library';
 import type { Conductor } from './conductors';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const RAIL_SIZES = [12, 13, 18, 24, 36] as const;
 
 export interface Device {
@@ -51,14 +51,18 @@ export interface Wire {
 }
 
 export interface WireRoute {
-  /** „behind” = firul trece prin spatele aparatelor, pe sub șina DIN (lipsă = prin canalul de cablu). */
-  mode?: 'behind';
   /** Marginea pe care trece firul între rânduri. */
   side?: 'L' | 'R';
-  /** Decalajul față de mijlocul canalului, la capătul A / B (unități de desen). */
+  /**
+   * Banda segmentului orizontal de la capătul A / B: 2k = canalul de cablu k, 2i+1 = spatele rândului i
+   * (lipsă = canalul în care iese borna).
+   */
+  ba?: number;
+  bb?: number;
+  /** Decalajul față de mijlocul benzii, la capătul A / B (unități de desen). */
   ya?: number;
   yb?: number;
-  /** Distanța față de marginea interioară a canalului lateral. */
+  /** Distanța în afară față de marginea tabloului; ≤ 0 = segmentul vertical trece prin spatele aparatelor. */
   x?: number;
 }
 
@@ -176,6 +180,8 @@ export function parseProject(raw: unknown): Project {
   const okRef = (t: unknown): t is TerminalRef =>
     !!t && typeof t === 'object' && typeof (t as TerminalRef).deviceId === 'string' &&
     ((t as TerminalRef).side === 'top' || (t as TerminalRef).side === 'bottom') && Number.isInteger((t as TerminalRef).index);
+  const railOf = (id: string) => rails.findIndex((r) => r.devices.some((d) => d.id === id));
+  const withRoute = (r?: WireRoute) => (r ? { route: r } : {});
   const wires: Wire[] = (Array.isArray(p.wires) ? p.wires : [])
     .filter((w) => w && okRef(w.a) && okRef(w.b))
     .map((w) => ({
@@ -184,7 +190,7 @@ export function parseProject(raw: unknown): Project {
       b: { deviceId: w.b.deviceId, side: w.b.side, index: w.b.index },
       conductor: (['L1', 'L2', 'L3', 'N', 'PE'].includes(w.conductor) ? w.conductor : 'L1') as Conductor,
       section: String(w.section || '2.5'),
-      ...(cleanRoute(w.route) ? { route: cleanRoute(w.route) } : {}),
+      ...withRoute(cleanRoute(w.route, railOf(w.a.deviceId))),
     }));
   const out: Project = {
     version: SCHEMA_VERSION,
@@ -203,13 +209,15 @@ export function parseProject(raw: unknown): Project {
   return out;
 }
 
-function cleanRoute(r: unknown): WireRoute | undefined {
+function cleanRoute(r: unknown, railA: number): WireRoute | undefined {
   if (!r || typeof r !== 'object') return;
-  const src = r as WireRoute;
+  const src = r as WireRoute & { mode?: string };
   const out: WireRoute = {};
-  if (src.mode === 'behind') out.mode = 'behind';
   if (src.side === 'L' || src.side === 'R') out.side = src.side;
+  for (const k of ['ba', 'bb'] as const) if (Number.isInteger(src[k]) && src[k]! >= 0) out[k] = src[k];
   for (const k of ['ya', 'yb', 'x'] as const) if (Number.isFinite(src[k])) out[k] = Number(src[k]);
+  // Fișiere vechi: „prin spate” = pe sub șina rândului de plecare
+  if (src.mode === 'behind' && out.ba === undefined && railA >= 0) out.ba = 2 * railA + 1;
   return Object.keys(out).length ? out : undefined;
 }
 

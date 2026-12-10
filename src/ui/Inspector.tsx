@@ -15,7 +15,13 @@ import {
   usedModules,
   wireMismatch,
 } from '../model/project';
-import { WIRE_RESERVE_MM, routeWires } from '../model/wiring';
+import { type Via, WIRE_RESERVE_MM, routeWires } from '../model/wiring';
+
+const VIA_LABEL: Record<Via, string> = {
+  duct: 'Prin canalul de cablu',
+  behind: 'Prin spatele aparatelor (sub șină)',
+  mixed: 'Prin canal și prin spatele aparatelor',
+};
 
 interface Props {
   project: Project;
@@ -25,7 +31,6 @@ interface Props {
   section: string;
   onSectionChange(s: string): void;
   /** Pe unde trec firele noi (ultima alegere). */
-  onModeChange(m: 'duct' | 'behind'): void;
   names: Map<string, string>;
   update(fn: (p: Project) => void, mergeKey?: string): void;
   onDuplicate(): void;
@@ -199,8 +204,7 @@ function WireForm({
   update,
   onDelete,
   onSectionChange,
-  onModeChange,
-}: Pick<Props, 'project' | 'names' | 'update' | 'onDelete' | 'onSectionChange' | 'onModeChange'> & { wire: Wire }) {
+}: Pick<Props, 'project' | 'names' | 'update' | 'onDelete' | 'onSectionChange'> & { wire: Wire }) {
   const mono = project.supply === 'mono';
   const route = useMemo(() => routeWires(project).get(wire.id), [project, wire.id]);
   const meters = route ? (route.lengthMm + WIRE_RESERVE_MM) / 1000 : 0;
@@ -264,28 +268,13 @@ function WireForm({
           </select>
         </Field>
       </div>
-      <div class="field">
-        <span>Pe unde trece</span>
-        <div class="seg-toggle" role="group" aria-label="Pe unde trece">
-          {([
-            ['duct', 'Prin canal'],
-            ['behind', 'Prin spate (sub șină)'],
-          ] as const).map(([m, label]) => (
-            <button
-              key={m}
-              class={(wire.route?.mode ?? 'duct') === m ? 'on' : ''}
-              onClick={() => {
-                onModeChange(m);
-                // pozițiile alese de mână nu se mai potrivesc pe celălalt traseu
-                update((p) => (p.wires.find((x) => x.id === wire.id)!.route = m === 'behind' ? { mode: 'behind' } : undefined));
-              }}
-            >
-              {label}
-            </button>
-          ))}
+      {route && (
+        <div class="field">
+          <span>Pe unde trece</span>
+          <span class={`via via-${route.via}`}>{VIA_LABEL[route.via]}</span>
         </div>
-      </div>
-      {(route?.side || (wire.route && Object.keys(wire.route).some((k) => k !== 'mode'))) && (
+      )}
+      {(route?.side || wire.route) && (
         <div class="field">
           <span>Traseu</span>
           {route?.side && (
@@ -312,25 +301,16 @@ function WireForm({
               ))}
             </div>
           )}
-          {wire.route && Object.keys(wire.route).some((k) => k !== 'mode') && (
-            <button
-              class="linklike"
-              onClick={() =>
-                update((p) => {
-                  const w = p.wires.find((x) => x.id === wire.id)!;
-                  w.route = w.route?.mode ? { mode: w.route.mode } : undefined;
-                })
-              }
-            >
+          {wire.route && (
+            <button class="linklike" onClick={() => update((p) => (p.wires.find((x) => x.id === wire.id)!.route = undefined))}>
               Resetează traseul (automat)
             </button>
           )}
         </div>
       )}
       <p class="muted small">
-        {route?.behind
-          ? 'Firul trece prin spatele aparatelor; pe tablou se vede punctat. Trage de mânerul portocaliu ca să-l urci sau să-l cobori.'
-          : 'Trage de mânerele portocalii ale firului ca să-l muți în canal.'}
+        Trage de mânerele portocalii ca să muți firul oriunde: în canal, pe cealaltă margine sau prin spatele aparatelor
+        (acolo se vede punctat).
       </p>
       <p class="muted small">Lungime estimată: ~{meters.toLocaleString('ro-RO', { maximumFractionDigits: 2 })} m (cu rezervă la capete).</p>
       {wireMismatch(project, wire) && (

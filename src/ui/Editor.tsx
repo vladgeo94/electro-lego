@@ -16,9 +16,9 @@ import {
   terminalConductor,
   uid,
 } from '../model/project';
-import { DUCT, SIDE, boardSize, ductTop } from '../model/layout';
+import { boardSize } from '../model/layout';
 import type { WireRoute } from '../model/project';
-import { BEHIND_MAX_OFF, DUCT_MAX_OFF, type Pt, type Route, SIDE_MAX_OFF, SIDE_MIN_OFF, railMid, snapLane } from '../model/wiring';
+import { type Pt, type Route, isRailBand, placeX, placeY, routeWires, terminalPos } from '../model/wiring';
 import { saveProject } from '../storage';
 import { useProjectHistory } from '../useHistory';
 import { BomView } from './BomView';
@@ -48,7 +48,6 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [section, setSection] = useState('2.5');
   /** Pe unde trec firele noi: prin canal sau prin spatele aparatelor. */
-  const [newMode, setNewMode] = useState<'duct' | 'behind'>('duct');
   // Traseul unui fir cât timp e tras de mână (se salvează la eliberarea mouse-ului)
   const [routePatch, setRoutePatch] = useState<{ wireId: string; route: WireRoute } | null>(null);
   // Se selectează fie un aparat, fie un fir
@@ -249,12 +248,12 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
         return notify('Aceste borne sunt deja legate.');
       const conductor = terminalConductor(p, start) ?? 'L1';
       const id = uid();
-      update((draft) => draft.wires.push({ id, a: start, b: t, conductor, section, ...(newMode === 'behind' ? { route: { mode: 'behind' as const } } : {}) }));
+      update((draft) => draft.wires.push({ id, a: start, b: t, conductor, section }));
       setSelectedWireId(id);
       const other = terminalConductor(p, t);
       if (other && other !== conductor) notify(`Atenție: legi ${conductor} cu ${other}.`);
     },
-    [update, notify, section, newMode, cancelWire, setSelectedWireId],
+    [update, notify, section, cancelWire, setSelectedWireId],
   );
 
   /** Coordonatele mouse-ului în unități de desen. */
@@ -277,24 +276,34 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const wire = projectRef.current.wires.find((w) => w.id === wireId);
     if (!wire) return;
-    const { innerW } = boardSize(projectRef.current.rails);
+    const { rails } = projectRef.current;
+    const { innerW } = boardSize(rails);
     // Firul rămâne pe marginea pe care e acum, chiar dacă echilibrarea automată l-ar muta
-    const base: WireRoute = { ...wire.route, ...(seg.side ? { side: seg.side } : {}) };
+    const side = routeWires(projectRef.current).get(wireId)?.side;
+    const base: WireRoute = { ...wire.route, ...(side ? { side } : {}) };
+    const [ta, tb] = [terminalPos(projectRef.current, wire.a), terminalPos(projectRef.current, wire.b)];
+    const cross = !!ta && !!tb && ta.duct !== tb.duct;
     let latest: WireRoute | null = null;
     document.body.classList.add('dragging');
     const move = (ev: PointerEvent) => {
       const pt = toBoard(ev);
       if (!pt) return;
       const next = { ...base };
-      if (seg.behind !== undefined) {
-        next.ya = snapLane(pt.y - railMid(seg.behind), -BEHIND_MAX_OFF, BEHIND_MAX_OFF);
-      } else if (seg.kind === 's') {
-        const off = seg.side === 'L' ? SIDE - pt.x : pt.x - (SIDE + innerW);
-        next.x = snapLane(off, SIDE_MIN_OFF, SIDE_MAX_OFF);
+      // Oriunde: în canal, pe cealaltă margine sau prin spatele aparatelor
+      if (seg.kind === 's') {
+        const at = placeX(pt.x, innerW);
+        next.side = at.side;
+        next.x = at.off;
       } else {
-        const off = snapLane(pt.y - (ductTop(seg.duct!) + DUCT / 2), -DUCT_MAX_OFF, DUCT_MAX_OFF);
-        if (seg.kind === 'a') next.ya = off;
-        else next.yb = off;
+        const at = placeY(pt.y, rails.length);
+        // Tras în spatele șinei, un fir dintre canale diferite merge direct prin spate, fără margine
+        if (cross && isRailBand(at.band)) {
+          latest = { ba: at.band, ya: at.off };
+          setRoutePatch({ wireId, route: latest });
+          return;
+        }
+        if (seg.kind === 'a') [next.ba, next.ya] = [at.band, at.off];
+        else [next.bb, next.yb] = [at.band, at.off];
       }
       latest = next;
       setRoutePatch({ wireId, route: next });
@@ -463,14 +472,7 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
                     ? 'Acum dă clic pe a doua bornă. Esc anulează.'
                     : 'Dă clic pe o bornă, apoi pe a doua. Firul ia culoarea primei borne.'}
                 </span>
-                <span class="hint-toggle" role="group" aria-label="Traseu fire noi">
-                  <button class={newMode === 'duct' ? 'on' : ''} onClick={() => setNewMode('duct')} title="Firul trece prin canalul de cablu">
-                    Prin canal
-                  </button>
-                  <button class={newMode === 'behind' ? 'on' : ''} onClick={() => setNewMode('behind')} title="Firul trece prin spatele aparatelor, pe sub șina DIN">
-                    Prin spate
-                  </button>
-                </span>
+                <span class="muted">Trage de mânerele portocalii ca să muți firul oriunde: prin canal sau prin spatele aparatelor.</span>
               </div>
             )}
             <Board
@@ -497,7 +499,6 @@ export function Editor({ initial, onClose }: { initial: Project; onClose(): void
             selectedWireId={selectedWireId}
             section={section}
             onSectionChange={setSection}
-            onModeChange={setNewMode}
             names={names}
             update={update}
             onDuplicate={duplicateSelected}
